@@ -413,19 +413,37 @@ module Bulkrax
           .to eq('visibility' => 'lease', 'visibility_during_lease' => 'open', 'lease_expiration_date' => '2099-03-04', 'visibility_after_lease' => 'restricted')
       end
 
-      it 'is only the visibility on the day an embargo ends, where newer Hyrax still counts it as in force' do
+      it 'is the visibility after an embargo on its release day, where newer Hyrax still counts it as in force' do
         embargo = Hyrax::Embargo.new(embargo_release_date: Time.zone.today.to_datetime, visibility_during_embargo: 'restricted', visibility_after_embargo: 'open')
         allow(embargo).to receive(:active?).and_return(true)
-        work = work_with(visibility: 'restricted')
+        work = work_with(visibility: 'restricted', embargo: embargo)
         allow(Hyrax::EmbargoManager).to receive(:new).and_return(instance_double(Hyrax::EmbargoManager, embargo: embargo))
 
-        expect(described_class.visibility_values(resource: work)).to eq('visibility' => 'restricted')
+        expect(described_class.visibility_values(resource: work)).to eq('visibility' => 'open')
       end
 
-      it 'is only the visibility once an embargo has ended, since import rejects a past release date' do
+      it 'is the visibility after an embargo that has lapsed but Hyrax has not yet released' do
         embargo = Hyrax::Embargo.new(embargo_release_date: Time.zone.parse('2020-01-02'), visibility_during_embargo: 'restricted', visibility_after_embargo: 'open')
 
-        expect(described_class.visibility_values(resource: work_with(visibility: 'open', embargo: embargo))).to eq('visibility' => 'open')
+        expect(described_class.visibility_values(resource: work_with(visibility: 'restricted', embargo: embargo))).to eq('visibility' => 'open')
+      end
+
+      it 'is the visibility after a lease that has lapsed but Hyrax has not yet released' do
+        lease = Hyrax::Lease.new(lease_expiration_date: Time.zone.parse('2020-03-04'), visibility_during_lease: 'open', visibility_after_lease: 'restricted')
+
+        expect(described_class.visibility_values(resource: work_with(visibility: 'open', lease: lease))).to eq('visibility' => 'restricted')
+      end
+
+      it "is the record's own visibility once Hyrax has released its embargo, which keeps the date, and the visibility has since changed" do
+        embargo = Hyrax::Embargo.new(embargo_release_date: Time.zone.parse('2020-01-02'), visibility_during_embargo: 'restricted', visibility_after_embargo: 'open')
+
+        expect(described_class.visibility_values(resource: work_with(visibility: 'authenticated', embargo: embargo))).to eq('visibility' => 'authenticated')
+      end
+
+      it "is the record's own visibility once Hyrax has released its lease, which keeps the date, and the visibility has since changed" do
+        lease = Hyrax::Lease.new(lease_expiration_date: Time.zone.parse('2020-03-04'), visibility_during_lease: 'open', visibility_after_lease: 'restricted')
+
+        expect(described_class.visibility_values(resource: work_with(visibility: 'authenticated', lease: lease))).to eq('visibility' => 'authenticated')
       end
     end
 

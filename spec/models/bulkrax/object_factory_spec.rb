@@ -112,6 +112,8 @@ module Bulkrax
     end
 
     describe '.visibility_values' do
+      include ActiveSupport::Testing::TimeHelpers
+
       it 'is the visibility of a record without an embargo or lease' do
         expect(described_class.visibility_values(resource: Work.new(visibility: 'authenticated'))).to eq('visibility' => 'authenticated')
       end
@@ -124,11 +126,41 @@ module Bulkrax
           .to eq('visibility' => 'embargo', 'visibility_during_embargo' => 'restricted', 'embargo_release_date' => '2099-01-02', 'visibility_after_embargo' => 'open')
       end
 
-      it 'is only the visibility on the day an embargo ends, since import rejects a release date that is not in the future' do
+      it 'is the visibility after an embargo on its release day, since import rejects a release date that is not in the future' do
         work = Work.new
         work.apply_embargo(Date.current, 'restricted', 'open')
 
-        expect(described_class.visibility_values(resource: work).keys).to eq(['visibility'])
+        expect(described_class.visibility_values(resource: work)).to eq('visibility' => 'open')
+      end
+
+      context 'when an embargo or lease has lapsed but Hyrax has not yet released it' do
+        it 'is the visibility after the embargo' do
+          work = Work.new
+          work.apply_embargo(Date.current + 1, 'restricted', 'open')
+
+          travel_to(Date.current + 3) do
+            expect(described_class.visibility_values(resource: work)).to eq('visibility' => 'open')
+          end
+        end
+
+        it 'is the visibility after the lease' do
+          work = Work.new
+          work.apply_lease(Date.current + 1, 'open', 'restricted')
+
+          travel_to(Date.current + 3) do
+            expect(described_class.visibility_values(resource: work)).to eq('visibility' => 'restricted')
+          end
+        end
+      end
+
+      it "is the record's own visibility once it no longer has a lapsed embargo's during visibility" do
+        work = Work.new
+        work.apply_embargo(Date.current + 1, 'restricted', 'open')
+        allow(work).to receive(:visibility).and_return('authenticated')
+
+        travel_to(Date.current + 3) do
+          expect(described_class.visibility_values(resource: work)).to eq('visibility' => 'authenticated')
+        end
       end
 
       it 'is the lease while one is in force' do

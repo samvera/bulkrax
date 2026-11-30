@@ -208,6 +208,10 @@ module Bulkrax
 
       lease = Hyrax::LeaseManager.new(resource: resource).lease if resource.respond_to?(:lease)
       return policy_columns(:lease, during: lease.visibility_during_lease, date: lease.lease_expiration_date, after: lease.visibility_after_lease) if lease&.active?
+      # A lapsed embargo or lease that still holds the record at its during visibility (Hyrax's enforced?) has not been
+      # released yet, and Hyrax will give the record its after visibility when it is
+      return { 'visibility' => embargo.visibility_after_embargo } if embargo&.embargo_release_date.present? && resource.visibility == embargo.visibility_during_embargo.to_s && embargo.visibility_after_embargo.present?
+      return { 'visibility' => lease.visibility_after_lease } if lease&.lease_expiration_date.present? && resource.visibility == lease.visibility_during_lease.to_s && lease.visibility_after_lease.present?
 
       { 'visibility' => resource.visibility }
     end

@@ -313,7 +313,7 @@ module Bulkrax
     # @param resource [Object] a work, collection or file set
     # @return [Hash{String => String}] its visibility, and its embargo or lease while one is in force,
     #   under the column names import reads. An ended embargo or lease is left out, since import
-    #   rejects a release date in the past.
+    #   rejects a release date in the past; one that Hyrax has not yet released gives its after visibility.
     def self.visibility_values(resource:)
       raise NotImplementedError, "#{self}.#{__method__}"
     end
