@@ -47,7 +47,8 @@ module Bulkrax
 
       def true_false_terms(klass)
         Bulkrax.object_factory.true_false_fields(klass: klass, admin_set_id: @admin_set_id)
-      rescue StandardError
+      rescue StandardError => e
+        Rails.logger.warn("Bulkrax: could not read true/false fields for #{klass}: #{e.message}")
         []
       end
 
