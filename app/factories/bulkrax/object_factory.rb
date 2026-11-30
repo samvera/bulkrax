@@ -32,6 +32,10 @@ module Bulkrax
       embargo_in_force = resource.try(:under_embargo?) && resource.embargo_release_date.to_date.future?
       return policy_columns(:embargo, during: resource.visibility_during_embargo, date: resource.embargo_release_date, after: resource.visibility_after_embargo) if embargo_in_force
       return policy_columns(:lease, during: resource.visibility_during_lease, date: resource.lease_expiration_date, after: resource.visibility_after_lease) if resource.try(:active_lease?)
+      # A lapsed embargo or lease that still holds the record at its during visibility (Hyrax's enforced?) has not been
+      # released yet, and Hyrax will give the record its after visibility when it is
+      return { 'visibility' => resource.visibility_after_embargo } if resource.try(:embargo_release_date).present? && resource.visibility == resource.visibility_during_embargo.to_s && resource.visibility_after_embargo.present?
+      return { 'visibility' => resource.visibility_after_lease } if resource.try(:lease_expiration_date).present? && resource.visibility == resource.visibility_during_lease.to_s && resource.visibility_after_lease.present?
 
       { 'visibility' => resource.visibility }
     end
