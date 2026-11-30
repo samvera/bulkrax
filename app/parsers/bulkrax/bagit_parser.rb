@@ -110,21 +110,7 @@ unless ENV.fetch('BULKRAX_NO_BAGIT', 'false').to_s == 'true'
 
           bag ||= BagIt::Bag.new setup_bagit_folder(folder_count, entry.identifier)
 
-          record.file_sets.each do |fs|
-            file_name = filename(fs)
-            next if file_name.blank? || fs.original_file.blank?
-
-            io = open(fs.original_file.uri)
-            file = Tempfile.new([file_name, File.extname(file_name)], binmode: true)
-            file.write(io.read)
-            file.close
-            begin
-              bag.add_file(file_name, file.path) if bag.bag_files.select { |b| b.include?(file_name) }.blank?
-            rescue => e
-              entry.set_status_info(e)
-              set_status_info(e)
-            end
-          end
+          record.file_sets.each { |fs| add_file_to_bag(bag, fs, entry) }
 
           CSV.open(setup_csv_metadata_export_file(folder_count, entry.identifier), "w", headers: export_headers, write_headers: true) do |csv|
             bag_entries.each { |csv_entry| csv << csv_entry.parsed_metadata }
@@ -135,6 +121,23 @@ unless ENV.fetch('BULKRAX_NO_BAGIT', 'false').to_s == 'true'
         end
       end
       # rubocop:enable Metrics/MethodLength, Metrics/AbcSize
+
+      def add_file_to_bag(bag, file_set, entry)
+        file_name = filename(file_set)
+        return if file_name.blank? || file_set.original_file.blank?
+
+        io = open(file_set.original_file.uri)
+        # Not the file's own name, which with its folder can be too long for a temporary file's
+        file = Tempfile.new(['bulkrax', File.extname(file_name)], binmode: true)
+        file.write(io.read)
+        file.close
+        begin
+          bag.add_file(file_name, file.path) if bag.bag_files.select { |b| b.include?(file_name) }.blank?
+        rescue => e
+          entry.set_status_info(e)
+          set_status_info(e)
+        end
+      end
 
       def setup_csv_metadata_export_file(folder_count, id)
         path = File.join(importerexporter.exporter_export_path, folder_count.to_s)

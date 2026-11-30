@@ -864,6 +864,24 @@ module Bulkrax
         expect(Bulkrax.object_factory).to have_received(:original_file).with(fileset: file_set)
         expect(Bulkrax.object_factory).not_to have_received(:file_sets_for)
       end
+
+      it "writes each file under its own name, in a folder for its file set, so files with the same name both land" do
+        file_sets = [double('file set', id: 'fs1'), double('file set', id: 'fs2')]
+        export_path = Dir.mktmpdir
+        allow(exporter).to receive(:export_type).and_return('full')
+        allow(parser).to receive(:exporter_export_path).and_return(export_path)
+        allow(Bulkrax.object_factory).to receive(:file_sets_for).with(resource: work).and_return(file_sets)
+        file_sets.each do |fs|
+          original_file = double('original file', mime_type: 'image/jpeg', file: double(io: StringIO.new(fs.id)))
+          allow(Bulkrax.object_factory).to receive(:original_file).with(fileset: fs).and_return(original_file)
+          allow(Bulkrax.object_factory).to receive(:filename_for).with(fileset: fs).and_return('page1.jpg')
+        end
+
+        parser.store_files('work-1', '1')
+
+        expect(File.read(File.join(export_path, '1', 'files', 'fs1', 'page1.jpg'))).to eq('fs1')
+        expect(File.read(File.join(export_path, '1', 'files', 'fs2', 'page1.jpg'))).to eq('fs2')
+      end
     end
 
     describe '#total' do

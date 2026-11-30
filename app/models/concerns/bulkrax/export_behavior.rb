@@ -24,27 +24,26 @@ module Bulkrax
       @hyrax_record ||= Bulkrax.object_factory.find(self.identifier)
     end
 
-    # Prepend the file_set id to ensure a unique filename and also one that is not longer than 255 characters
+    # The file's own name, in a folder named for its file set so that files with the same name can't
+    # overwrite each other. A metadata-only CSV export writes no files, so its names take no folder.
     def filename(file_set)
-      # return if there are no files on the fileset
       file = Bulkrax.object_factory.original_file(fileset: file_set)
       return '' if file.blank?
 
-      fn = Bulkrax.object_factory.filename_for(fileset: file_set)
-      ext = file_extension(file: file, filename: fn)
+      name = File.basename(Bulkrax.object_factory.filename_for(fileset: file_set).to_s)
+      name = file_set.id.to_s if name.blank? || %w[. ..].include?(name)
+      mime_ext = file_extension(file: file, filename: name).presence&.then { |ext| ".#{ext}" } || ''
+      name += mime_ext if File.extname(name).empty? && !name.start_with?('.')
+      name = shortened_file_name(name, mime_ext) if name.bytesize > 220
+      importerexporter.metadata_only? ? name : "#{file_set.id}/#{name}"
+    end
 
-      # Prepend the file_set id to ensure a unique filename
-      filename = File.basename(fn, ".*")
-      # Skip modification if file already has ID or we're in metadata-only mode
-      if fn.include?(file_set.id) || importerexporter.metadata_only?
-        # keep filename as is
-      else
-        filename = "#{file_set.id}_#{filename}"
-      end
-      filename = ext.present? ? "#{filename}.#{ext}" : fn
-
-      # Remove extension, truncate and reattach
-      "#{File.basename(filename, ext)[0...(220 - ext.length)]}#{ext}"
+    # File systems limit a name to 255 bytes. A longer ending than an extension has is part of the name,
+    # so the shortened name takes the extension of the file's type instead.
+    def shortened_file_name(name, mime_ext)
+      ext = File.extname(name)
+      ext = mime_ext if ext.length > 16
+      "#{File.basename(name, ext).byteslice(0, 220 - ext.bytesize).scrub('')}#{ext}"
     end
 
     ##

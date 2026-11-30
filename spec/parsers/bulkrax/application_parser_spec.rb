@@ -124,6 +124,27 @@ module Bulkrax
       end
     end
 
+    describe '#zip' do
+      let(:parser) { described_class.new(exporter_with_no_field_mapping) }
+      let(:export_path) { Dir.mktmpdir }
+      let(:zip_path) { File.join(Dir.mktmpdir, 'export_1') }
+
+      before do
+        allow(parser).to receive(:exporter_export_path).and_return(export_path)
+        allow(parser).to receive(:exporter_export_zip_path).and_return(zip_path)
+        FileUtils.mkdir_p(File.join(export_path, '1', 'files', 'fs1'))
+        File.write(File.join(export_path, '1', 'files', 'fs1', '.gitignore'), 'x')
+        File.write(File.join(export_path, '1', 'files', 'fs1', 'a.jpg'), 'x')
+      end
+
+      it 'includes files whose names start with a dot' do
+        parser.zip
+
+        names = Zip::File.open(File.join(zip_path, 'export_1_1.zip')) { |zip| zip.entries.map(&:name) }
+        expect(names).to include('files/fs1/.gitignore', 'files/fs1/a.jpg')
+      end
+    end
+
     # NOTE: `#remove_spaces_from_filenames` is a CSV-specific concern and
     # now lives on `Bulkrax::CsvParser`. Its contract is exercised in
     # spec/parsers/bulkrax/csv_parser/unzip_spec.rb.

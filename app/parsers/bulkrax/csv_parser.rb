@@ -381,16 +381,14 @@ module Bulkrax
       end
 
       file_sets.each do |fs|
-        path = File.join(exporter_export_path, folder_count, 'files')
-        FileUtils.mkdir_p(path) unless File.exist? path
-
         original_file = Bulkrax.object_factory.original_file(fileset: fs)
         next if original_file.blank?
-        file = filename(fs)
+        file_path = File.join(exporter_export_path, folder_count, 'files', filename(fs))
+        FileUtils.mkdir_p(File.dirname(file_path))
 
         io = original_file.respond_to?(:uri) ? open(original_file.uri) : original_file.file.io
 
-        File.open(File.join(path, file), 'wb') do |f|
+        File.open(file_path, 'wb') do |f|
           f.write(io.read)
           f.close
         end

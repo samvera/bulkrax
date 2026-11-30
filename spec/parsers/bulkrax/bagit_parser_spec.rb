@@ -344,6 +344,29 @@ module Bulkrax
         end
       end
 
+      describe '#add_file_to_bag' do
+        let(:source) { Tempfile.new(['source', '.jpg']).tap { |f| f.write('image') && f.close } }
+        let(:original_file) { double('original file', mime_type: 'image/jpeg', uri: source.path) }
+        let(:file_set) { double('file set', id: '0b0fa435-f8c6-471c-ba78-7cd0868d4da6', original_file: original_file) }
+        let(:bag) { BagIt::Bag.new(Dir.mktmpdir) }
+
+        before do
+          allow(exporter).to receive(:export_type).and_return('full')
+          allow(Bulkrax.object_factory).to receive(:original_file).with(fileset: file_set).and_return(original_file)
+          allow(Bulkrax.object_factory).to receive(:filename_for).with(fileset: file_set).and_return(original_name)
+        end
+
+        context 'with a name as long as an export allows' do
+          let(:original_name) { "#{'a' * 300}.jpg" }
+
+          it 'adds the file in a folder for its file set' do
+            subject.add_file_to_bag(bag, file_set, FactoryBot.create(:bulkrax_csv_entry, importerexporter: exporter))
+
+            expect(File.read(File.join(bag.data_dir, file_set.id, "#{'a' * 216}.jpg"))).to eq('image')
+          end
+        end
+      end
+
       context 'folders and files for export' do
         let(:bulkrax_exporter_run) { FactoryBot.create(:bulkrax_exporter_run, exporter: exporter) }
         let(:site) { instance_double(Site, id: 1, account_id: 1) }
