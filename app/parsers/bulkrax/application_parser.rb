@@ -548,7 +548,7 @@ module Bulkrax
         FileUtils.rm_rf("#{exporter_export_zip_path}/#{zip_path}")
 
         Zip::File.open(File.join("#{exporter_export_zip_path}/#{zip_path}"), create: true) do |zip_file|
-          Dir["#{folder}/**/**"].each do |file|
+          Dir.glob("#{folder}/**/*", File::FNM_DOTMATCH).reject { |file| %w[. ..].include?(File.basename(file)) }.each do |file|
             zip_file.add(file.sub("#{folder}/", ''), file)
           end
         end
