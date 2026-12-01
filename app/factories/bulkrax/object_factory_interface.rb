@@ -163,6 +163,13 @@ module Bulkrax
     end
 
     ##
+    # @param file_set [Object]
+    # @return [Array] the works that hold the file set
+    def self.works_holding(file_set:)
+      raise NotImplementedError, "#{self}.#{__method__}"
+    end
+
+    ##
     # @param attributes [Hash] a row's visibility, embargo and lease values
     # @param model [String] the row's model
     # @return [Symbol, nil] what in them would fail the row's import, such as

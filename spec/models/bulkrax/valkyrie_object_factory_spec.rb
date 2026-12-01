@@ -634,6 +634,7 @@ module Bulkrax
           factory = described_class.new(attributes: attributes, source_identifier_value: 'fs-1', work_identifier: :bulkrax_identifier,
                                         work_identifier_search_field: 'bulkrax_identifier_tesim', related_parents_parsed_mapping: 'parents',
                                         user: user, klass: Hyrax::FileSet)
+          allow(factory).to receive(:find_record) { [nil, reloaded(work)] }
           factory.instance_variable_set(:@object, file_set)
           factory.send(:update)
           reloaded(file_set)
@@ -815,6 +816,173 @@ module Bulkrax
 
           expect(file_set.visibility).to eq 'restricted'
           expect(file_set.embargo).to have_attributes(visibility_after_embargo: 'open')
+        end
+      end
+
+      context 'when the row runs again after stopping before its file set was attached' do
+        let(:file_set) do
+          Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['first'], creator: [user.user_key], depositor: user.user_key))
+        end
+
+        def run_again(saved, update_files: false, **row)
+          build_factory(**row).tap do |factory|
+            factory.instance_variable_set(:@object, saved)
+            factory.update_files = update_files
+            yield factory if block_given?
+            factory.send(:update)
+          end
+        end
+
+        it 'attaches the file set to its work' do
+          run_again(file_set)
+
+          expect(reloaded(work).member_ids).to eq [file_set.id]
+        end
+
+        it "ingests the row's file, which the file set never got" do
+          expect { run_again(file_set) }.to have_enqueued_job(ValkyrieIngestJob)
+        end
+
+        it "gives the file set its work's visibility" do
+          save_work_with(visibility: 'open')
+          run_again(file_set)
+
+          expect(reloaded(file_set).visibility).to eq 'open'
+        end
+
+        it 'fails the row when another work holds the file set, and moves nothing' do
+          other = WorkResource.new(title: ['other'], member_ids: [file_set.id])
+          other = Hyrax.persister.save(resource: other)
+
+          expect { run_again(file_set) }.to raise_error(StandardError, /belongs to #{other.id}.*can't belong to more than one work/)
+          expect(reloaded(work).member_ids).to be_empty
+          expect(reloaded(other).member_ids).to eq [file_set.id]
+        end
+
+        context 'when another work holds the file set' do
+          before { Hyrax.persister.save(resource: WorkResource.new(title: ['other'], member_ids: [file_set.id])) }
+
+          it "fails the row before changing the file set's metadata" do
+            expect { run_again(file_set, 'title' => ['changed']) }.to raise_error(StandardError, /can't belong to more than one work/)
+            expect(reloaded(file_set).title).to eq ['first']
+          end
+
+          it "fails the row before downloading a replacement for the file set's file" do
+            remote_file = { 'url' => 'https://example.com/remote.png', 'file_name' => 'remote.png' }
+            factory = nil
+
+            expect do
+              run_again(file_set, update_files: true, 'file' => [], 'remote_files' => [remote_file]) do |f|
+                factory = f
+                allow(f).to receive(:download_file)
+              end
+            end.to raise_error(StandardError, /can't belong to more than one work/)
+            expect(factory).not_to have_received(:download_file)
+          end
+        end
+
+        it 'attaches nothing when the row names no parent' do
+          run_again(file_set, 'parents' => [])
+
+          expect(reloaded(work).member_ids).to be_empty
+        end
+
+        it 'leaves a file set its work already holds as it is' do
+          attached = import
+
+          expect { run_again(attached) }.not_to have_enqueued_job(ValkyrieIngestJob)
+          expect(reloaded(work).member_ids).to eq [attached.id]
+        end
+
+        it "ingests the row's remote file, which the file set never got" do
+          remote_file = { 'url' => 'https://example.com/remote.png', 'file_name' => 'remote.png' }
+          download = Tempfile.new(['remote', '.png'], binmode: true).tap { |f| f.write(File.binread(fixture_path)) && f.close }
+
+          expect do
+            run_again(file_set, 'file' => [], 'remote_files' => [remote_file]) do |factory|
+              allow(factory).to receive(:download_file).and_return(download.path)
+            end
+          end.to have_enqueued_job(ValkyrieIngestJob)
+          expect(reloaded(work).member_ids).to eq [file_set.id]
+        end
+
+        it "ingests the row's thumbnail url when that is its only file" do
+          thumbnail_url = { 'url' => 'https://example.com/thumbnail.png', 'file_name' => 'thumbnail.png' }
+          download = Tempfile.new(['thumbnail', '.png'], binmode: true).tap { |f| f.write(File.binread(fixture_path)) && f.close }
+
+          expect do
+            run_again(file_set, 'file' => [], 'thumbnail_url' => thumbnail_url) do |factory|
+              allow(factory).to receive(:download_file).and_return(download.path)
+            end
+          end.to have_enqueued_job(ValkyrieIngestJob)
+        end
+
+        it 'attaches nothing more when another run of the row attached the file set while this one waited for the lock' do
+          expect do
+            run_again(file_set) do |factory|
+              allow(factory).to receive(:acquire_lock_for).and_wrap_original do |original, *args, &block|
+                described_class.add_child_to_parent_work(parent: work, child: file_set)
+                original.call(*args, &block)
+              end
+            end
+          end.not_to have_enqueued_job(ValkyrieIngestJob)
+          expect(reloaded(work).member_ids).to eq [file_set.id]
+        end
+
+        it "prepares the file before locking its work, as a download can outlast the lock" do
+          prepared = false
+          run_again(file_set) do |factory|
+            allow(factory).to receive(:prep_fileset_content).and_wrap_original { |original, *args| original.call(*args).tap { prepared = true } }
+            allow(factory).to receive(:acquire_lock_for).and_wrap_original do |original, *args, &block|
+              expect(prepared).to be true
+              original.call(*args, &block)
+            end
+          end
+        end
+
+        it 'makes one upload of the file when the run updates files' do
+          expect { run_again(file_set, update_files: true) }.to change(Hyrax::UploadedFile, :count).by(1)
+        end
+
+        context 'when the file set already has its file' do
+          let(:with_original) do
+            original = Hyrax.persister.save(resource: Hyrax::FileMetadata.new(file_set_id: file_set.id, pcdm_use: [Hyrax::FileMetadata::Use::ORIGINAL_FILE]))
+            file_set.file_ids = [original.id]
+            Hyrax.persister.save(resource: file_set)
+          end
+
+          it 'attaches the file set without uploading the file again' do
+            expect { run_again(with_original) }.not_to have_enqueued_job(ValkyrieIngestJob)
+            expect(reloaded(work).member_ids).to eq [file_set.id]
+          end
+        end
+
+        it "keeps the row's own visibility" do
+          save_work_with(visibility: 'open')
+          run_again(file_set, 'visibility' => 'restricted')
+
+          expect(reloaded(file_set).visibility).to eq 'restricted'
+        end
+
+        it "takes its work's embargo" do
+          save_work_with(embargo: Hyrax::Embargo.new(embargo_release_date: release_date, visibility_during_embargo: 'restricted',
+                                                     visibility_after_embargo: 'open'))
+          run_again(file_set)
+
+          expect(reloaded(file_set).visibility).to eq 'restricted'
+          expect(reloaded(file_set).embargo).to have_attributes(visibility_after_embargo: 'open')
+        end
+
+        it "takes its work's lease" do
+          work.lease = Hyrax.persister.save(resource: Hyrax::Lease.new(lease_expiration_date: release_date, visibility_during_lease: 'open',
+                                                                       visibility_after_lease: 'restricted'))
+          Hyrax::LeaseManager.apply_lease_for(resource: work)
+          work.permission_manager.acl.save
+          Hyrax.persister.save(resource: work)
+          run_again(file_set)
+
+          expect(reloaded(file_set).visibility).to eq 'open'
+          expect(reloaded(file_set).lease).to have_attributes(visibility_after_lease: 'restricted')
         end
       end
     end

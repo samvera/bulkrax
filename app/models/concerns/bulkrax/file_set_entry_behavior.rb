@@ -53,8 +53,9 @@ module Bulkrax
 
     # A new file set whose row names no visibility is left without one when the
     # object factory gives such a file set its work's visibility, embargo and
-    # lease (ObjectFactoryInterface.file_sets_take_work_visibility?). Any other
-    # row without one, including a row updating an existing file set, takes the
+    # lease (ObjectFactoryInterface.file_sets_take_work_visibility?), and so is
+    # an existing one no work holds yet, which is attached the same way. Any other
+    # row without one, including a row updating an attached file set, takes the
     # importer's visibility as other entries do.
     def add_visibility
       return super if parsed_metadata['visibility'].present? || !Bulkrax.object_factory.file_sets_take_work_visibility?
@@ -62,7 +63,7 @@ module Bulkrax
       existing_file_set = factory.find
       # The factory copies parsed_metadata when it is built, so import needs one built from the finished metadata
       @factory = nil
-      super if existing_file_set.present?
+      super if existing_file_set.present? && Bulkrax.object_factory.works_holding(file_set: existing_file_set).any?
     end
 
     def parent_jobs

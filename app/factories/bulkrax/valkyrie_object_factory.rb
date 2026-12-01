@@ -120,6 +120,10 @@ module Bulkrax
       file_set_transaction?
     end
 
+    def self.works_holding(file_set:)
+      Hyrax.query_service.find_parents(resource: file_set).to_a
+    end
+
     # The rows Hyrax's form and save step reject: see Hyrax::LeaseabilityBehavior#visibility_populator
     # and Hyrax::Transactions::Steps::Save#valid_future_date?. Hyrax 4's save step has no date check,
     # but a past date is rejected there too, since an embargo or lease that has already ended means
@@ -789,6 +793,7 @@ module Bulkrax
       remote_files = Array(attrs[:remote_files])
       raise StandardError, "#{source_identifier_value} lists #{remote_files.size} remote files; a file set takes one" if remote_files.size > 1
 
+      parent = row_parent_to_attach(object)
       # Download before saving, so a failed download leaves the file set as it was
       path = download_file(remote_files.first[:url]) if remote_files.any?
       fs_attrs = attrs.merge(attributes).symbolize_keys
@@ -796,7 +801,59 @@ module Bulkrax
       file_set = perform_transaction_for(object: object, attrs: fs_attrs) do
         transactions['change_set.update_file_set']
       end
-      path ? replace_original_file(file_set, path, remote_files.first[:file_name]) : file_set
+      file_set = replace_original_file(file_set, path, remote_files.first[:file_name]) if path
+      parent ? attach_to_row_parent(file_set, parent, attrs) : file_set
+    end
+
+    # Raises before the update when another work holds the file set
+    def row_parent_to_attach(file_set)
+      parent_reference = Array(attributes[related_parents_parsed_mapping]).first
+      parent = find_record(parent_reference, importer_run_id).last if parent_reference.present?
+      parent if parent && needs_attaching?(file_set, parent)
+    end
+
+    # A row that stopped after saving its file set but before attaching it left the file set without its
+    # work, and without its file, since the ingest is queued only once the file set is attached
+    def attach_to_row_parent(file_set, parent, attrs)
+      # Prepared before the lock, as create does: a download can outlast it
+      upload = upload_for_missing_file(file_set, attrs)
+      acquire_lock_for(parent.id) do
+        # The query cache would otherwise give the work as read before the lock, losing another job's members
+        ActiveRecord::Base.uncached do
+          next unless needs_attaching?(file_set, parent)
+
+          parent = self.class.find(parent.id)
+          file_set = inherit_work_visibility(parent, file_set) if Array(attrs[:visibility]).all?(&:blank?)
+          upload&.add_file_set!(file_set)
+          upload ? attach_to_work(parent, file_set, upload) : attach_without_upload(parent, file_set)
+        end
+      end
+      file_set
+    end
+
+    def needs_attaching?(file_set, parent)
+      holders = self.class.works_holding(file_set: file_set)
+      return false if holders.any? { |work| work.id == parent.id }
+      raise StandardError, "#{source_identifier_value}: this file set belongs to #{holders.first.id}; a file set can't belong to more than one work" if holders.any?
+
+      true
+    end
+
+    def upload_for_missing_file(file_set, attrs)
+      remote_files = file_set_factory_inner_workings.parsed_remote_files
+      return if file_set.original_file_id.present? || [attributes['file'], remote_files, attributes['thumbnail_url']].all?(&:blank?)
+
+      # A run that updates files has already uploaded the row's file
+      local_uploads = attrs[:uploaded_files].presence || (attributes['file'].present? ? file_set_factory_inner_workings.upload_ids : [])
+      uploaded_files, = prep_fileset_content(attrs.merge(uploaded_files: local_uploads, remote_files: remote_files))
+      uploaded_files.last
+    end
+
+    # The parts of #attach_to_work that don't need an upload
+    def attach_without_upload(parent, file_set)
+      work = self.class.add_child_to_parent_work(parent: parent, child: file_set)
+      Hyrax.publisher.publish('object.metadata.updated', object: work, user: @user)
+      Hyrax.publisher.publish('file.set.attached', file_set: file_set, user: @user)
     end
 
     # Replace the file set's original file with the downloaded one, and drop the old original and the
