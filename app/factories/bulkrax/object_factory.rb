@@ -111,6 +111,10 @@ module Bulkrax
       resource.file_sets
     end
 
+    def self.works_holding(file_set:)
+      file_set.in_works
+    end
+
     ##
     #
     # @see Bulkrax::ObjectFactoryInterface
@@ -303,12 +307,35 @@ module Bulkrax
     end
 
     def update_file_set(attrs)
+      work = row_parent_to_attach
       file_set_attrs = attrs.slice(*object.attributes.keys)
       actor = ::Hyrax::Actors::FileSetActor.new(object, @user)
       attrs['remote_files']&.each do |remote_file|
         handle_remote_file(remote_file: remote_file, actor: actor)
       end
       actor.update_metadata(file_set_attrs)
+      attach_to_row_parent(actor, work, attrs) if work
+    end
+
+    # Raises before the update when another work holds the file set
+    def row_parent_to_attach
+      parent_reference = Array(attributes[related_parents_parsed_mapping]).first
+      work = find_record(parent_reference, importer_run_id).last if parent_reference.present?
+      return unless work
+
+      holders = self.class.works_holding(file_set: object)
+      return if holders.any? { |holder| holder.id == work.id }
+      raise StandardError, "#{source_identifier_value}: this file set belongs to #{holders.first.id}; a file set can't belong to more than one work" if holders.any?
+
+      work
+    end
+
+    # A row that stopped after Hyrax saved its file set and queued its file, but before attaching it,
+    # left the file set without its work
+    def attach_to_row_parent(actor, work, attrs)
+      # Locks the work itself, and gives the file set the work's visibility without saving it
+      actor.attach_to_work(work, attrs)
+      object.save! if object.changed?
     end
 
     def handle_remote_file(remote_file:, actor:)

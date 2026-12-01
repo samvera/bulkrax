@@ -79,6 +79,83 @@ module Bulkrax
       end
     end
 
+    describe '#update_file_set' do
+      let(:work) { double('work', id: 'work-1') }
+      let(:holders) { [] }
+      let(:file_set) { double('file set', attributes: {}, in_works: holders, changed?: false, save!: true) }
+      let(:actor) { instance_double(Hyrax::Actors::FileSetActor, update_metadata: true, attach_to_work: true) }
+      let(:row) { { 'parents' => ['work-1'] } }
+      let(:factory) do
+        described_class.new(attributes: row, source_identifier_value: 'fs-1', work_identifier: :source, work_identifier_search_field: 'source_sim',
+                            related_parents_parsed_mapping: 'parents', klass: Bulkrax.file_model_class)
+      end
+
+      before do
+        factory.instance_variable_set(:@object, file_set)
+        allow(factory).to receive(:find_record).with('work-1', anything).and_return([nil, work])
+        allow(Hyrax::Actors::FileSetActor).to receive(:new).and_return(actor)
+      end
+
+      it "attaches a file set no work holds to the row's work, as the row stopped before attaching it" do
+        factory.send(:update_file_set, {})
+
+        expect(actor).to have_received(:attach_to_work).with(work, {})
+      end
+
+      it "saves the work's visibility, which attaching gives the file set" do
+        allow(actor).to receive(:attach_to_work) { allow(file_set).to receive(:changed?).and_return(true) }
+
+        factory.send(:update_file_set, {})
+
+        expect(file_set).to have_received(:save!)
+      end
+
+      context 'when its work already holds it' do
+        let(:holders) { [work] }
+
+        it 'attaches nothing' do
+          factory.send(:update_file_set, {})
+
+          expect(actor).not_to have_received(:attach_to_work)
+        end
+      end
+
+      context 'when another work holds it' do
+        let(:holders) { [double('other work', id: 'work-2')] }
+
+        it 'fails the row, moving nothing' do
+          expect { factory.send(:update_file_set, {}) }
+            .to raise_error(StandardError, "fs-1: this file set belongs to work-2; a file set can't belong to more than one work")
+          expect(actor).not_to have_received(:attach_to_work)
+        end
+
+        it "fails the row before updating the file set's metadata" do
+          expect { factory.send(:update_file_set, {}) }.to raise_error(StandardError, /can't belong to more than one work/)
+          expect(actor).not_to have_received(:update_metadata)
+        end
+
+        it "fails the row before importing a replacement for the file set's file" do
+          allow(ImportUrlJob).to receive(:perform_now)
+          allow(actor).to receive(:file_set).and_return(file_set)
+          allow(file_set).to receive_messages('label=': nil, 'import_url=': nil)
+
+          expect { factory.send(:update_file_set, { 'remote_files' => [{ 'url' => 'https://example.com/f.png', 'file_name' => 'f.png' }] }) }
+            .to raise_error(StandardError, /can't belong to more than one work/)
+          expect(ImportUrlJob).not_to have_received(:perform_now)
+        end
+      end
+
+      context 'when the row names no parent' do
+        let(:row) { {} }
+
+        it 'attaches nothing' do
+          factory.send(:update_file_set, {})
+
+          expect(actor).not_to have_received(:attach_to_work)
+        end
+      end
+    end
+
     describe '.add_child_to_parent_work' do
       let(:child) { double('child') }
       let(:parent) { double('parent', ordered_members: []) }

@@ -131,11 +131,24 @@ module Bulkrax
 
         context 'when the row updates an existing file set' do
           let(:existing_record) { Object.new }
+          let(:holders) { [Object.new] }
+
+          before { allow(Bulkrax.object_factory).to receive(:works_holding).with(file_set: existing_record).and_return(holders) }
 
           it "gives it the importer's visibility" do
             entry.add_visibility
 
             expect(entry.parsed_metadata['visibility']).to eq 'open'
+          end
+
+          context 'that no work holds, as its row stopped before attaching it' do
+            let(:holders) { [] }
+
+            it "leaves its visibility to its work, as for a new file set" do
+              entry.add_visibility
+
+              expect(entry.parsed_metadata['visibility']).to be_nil
+            end
           end
         end
       end
