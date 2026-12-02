@@ -316,6 +316,26 @@ module Bulkrax
           end
         end
       end
+
+      context 'when an entry rerun started a run that unzipped nothing' do
+        let(:importer) { FactoryBot.create(:bulkrax_importer_bagit_rdf, parser_fields: { 'import_file_path' => 'spec/fixtures/zip/simple.zip' }) }
+        let(:parser) { importer.parser }
+        let(:base_path) { Dir.mktmpdir }
+        let(:earlier) { File.join(base_path, "import_#{importer.id}_#{importer.created_at.strftime('%Y%m%d%H%M%S')}_#{importer.importer_runs.last.id}") }
+
+        after { FileUtils.rm_rf(base_path) }
+
+        before do
+          allow(parser).to receive(:base_path).and_return(base_path)
+          importer.current_run(skip_counts: true)
+          FileUtils.mkdir_p(earlier)
+          importer.importer_runs.create!
+        end
+
+        it 'reads the bag the earlier run unzipped' do
+          expect(parser.send(:real_import_file_path)).to eq earlier
+        end
+      end
     end
 
     context 'when exporting a bagit file' do

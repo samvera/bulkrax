@@ -245,7 +245,7 @@ unless ENV.fetch('BULKRAX_NO_BAGIT', 'false').to_s == 'true'
 
       # use the version of this method from the application parser instead
       def real_import_file_path
-        return importer_unzip_path if file? && zip?
+        return unzipped_path if file? && zip?
         parser_fields['import_file_path']
       end
     end

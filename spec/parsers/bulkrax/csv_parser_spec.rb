@@ -920,6 +920,29 @@ module Bulkrax
       end
     end
 
+    describe 'reading a ZIP import after an entry rerun started a run that unzipped nothing' do
+      let(:importer) { FactoryBot.create(:bulkrax_importer_csv, parser_fields: { 'import_file_path' => 'spec/fixtures/zip/simple.zip' }) }
+      let(:parser) { importer.parser }
+      let(:base_path) { Dir.mktmpdir }
+      let(:earlier) { File.join(base_path, "import_#{importer.id}_#{importer.created_at.strftime('%Y%m%d%H%M%S')}_#{importer.importer_runs.last.id}") }
+
+      after { FileUtils.rm_rf(base_path) }
+
+      before do
+        allow(parser).to receive(:base_path).and_return(base_path)
+        importer.current_run(skip_counts: true)
+        FileUtils.mkdir_p(File.join(earlier, 'files'))
+        File.write(File.join(earlier, 'import.csv'), "source_identifier,title\nw1,W\n")
+        File.write(File.join(earlier, 'files', 'sun.jpg'), 'x')
+        importer.importer_runs.create!
+      end
+
+      it 'reads the CSV and files the earlier run unzipped' do
+        expect(parser.send(:real_import_file_path)).to eq File.join(earlier, 'import.csv')
+        expect(parser.path_to_files(filename: 'sun.jpg')).to eq File.join(earlier, 'files', 'sun.jpg')
+      end
+    end
+
     describe '#path_to_files' do
       context 'when an argument is passed' do
         it 'returns the correct path' do

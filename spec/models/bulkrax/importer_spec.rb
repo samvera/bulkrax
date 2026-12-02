@@ -274,6 +274,55 @@ module Bulkrax
       end
     end
 
+    describe '#unzipped_path' do
+      let(:importer) { FactoryBot.create(:bulkrax_importer_csv) }
+      let(:base_path) { Dir.mktmpdir }
+      let(:stamp) { "#{importer.id}_#{importer.created_at.strftime('%Y%m%d%H%M%S')}" }
+
+      before do
+        allow(importer.parser).to receive(:base_path).and_return(base_path)
+        importer.current_run(skip_counts: true)
+      end
+
+      after { FileUtils.rm_rf(base_path) }
+
+      def unzip_folder(run_id)
+        File.join(base_path, "import_#{stamp}_#{run_id}").tap { |path| FileUtils.mkdir_p(path) }
+      end
+
+      it "is the current run's folder when that run unzipped" do
+        current = unzip_folder(importer.importer_runs.last.id)
+
+        expect(importer.unzipped_path).to eq current
+      end
+
+      context 'when a later run, such as an entry rerun, unzipped nothing' do
+        let!(:earlier) { unzip_folder(importer.importer_runs.last.id) }
+
+        before do
+          unzip_folder(importer.importer_runs.last.id - 1)
+          File.write(File.join(base_path, "import_#{stamp}_#{importer.importer_runs.last.id}_errored_entries.csv"), '')
+          importer.importer_runs.create!
+        end
+
+        it 'is the folder the newest earlier run unzipped into' do
+          expect(importer.unzipped_path).to eq earlier
+        end
+      end
+
+      it 'compares run ids as numbers, so run 10 is newer than run 9' do
+        digits = importer.importer_runs.last.id.to_s.length + 1
+        unzip_folder((10**digits) - 1)
+        newest = unzip_folder(10**digits)
+
+        expect(importer.unzipped_path).to eq newest
+      end
+
+      it "is the current run's path when no run unzipped" do
+        expect(importer.unzipped_path).to eq importer.importer_unzip_path
+      end
+    end
+
     # NOTE: the full contract for `#importer_unzip_path` lives in
     # spec/parsers/bulkrax/csv_parser/unzip_spec.rb alongside the CsvParser
     # extraction specs, where it can be exercised against real filesystem
