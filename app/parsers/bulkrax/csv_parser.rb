@@ -614,7 +614,7 @@ module Bulkrax
     def files_dir
       @files_dir ||= begin
         has_attachments_zip = parser_fields['attachments_zip_path'].present? && zip_file?(parser_fields['attachments_zip_path'])
-        base = zip? || has_attachments_zip ? importer_unzip_path : File.dirname(import_file_path)
+        base = zip? || has_attachments_zip ? unzipped_path : File.dirname(import_file_path)
         File.join(base, 'files')
       end
     end
@@ -653,7 +653,7 @@ module Bulkrax
     # {#unzip_with_primary_csv}). Any non-primary CSVs live under `files/`
     # and are treated as attachments, so a shallow glob suffices.
     def real_import_file_path
-      return Dir["#{importer_unzip_path}/*.csv"].first if file? && zip?
+      return Dir["#{unzipped_path}/*.csv"].first if file? && zip?
       parser_fields['import_file_path']
     end
   end
