@@ -159,13 +159,26 @@ es:
           override_rights_statement: Si está marcada, usar siempre la declaración de derechos seleccionada. Si no está marcada, usar dc:rights del registro y usar solo el valor proporcionado si dc:rights está en blanco.
           thumbnail_url_html: |
             <p>
-              La URL en miniatura permite la creación de plantillas básicas y la sustitución de cualquier información identificada en la URL. Por ejemplo:
+              La URL en miniatura se usa tal como se escribe, o puede nombrar campos de cada registro
+              recolectado. Los nombres son los nombres de los elementos del feed: <code>{field:NAME}</code>
+              lee los metadatos del registro y <code>{header:NAME}</code> lee la cabecera OAI. Por ejemplo:
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= identificador.split(':').last %>&tamaño=L
+              https://images.example.org/thumb/{field:dc:identifier}?size=L
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= registro.encabezado.identificador.split(':').último %>&tamaño=L
+              https://images.example.org/thumb/{header:identifier | split(":", -1)}?size=L
+            </p>
+            <p>
+              Un nombre solo puede aparecer en un segmento de la ruta o en el valor de un parámetro de
+              consulta; el esquema, el host y el puerto deben ser literales, y cada valor se codifica
+              para la URL automáticamente. Nombre o no un campo, el valor configurado debe ser una URL
+              http o https. Para usar solo parte de un valor, añada <code>|</code> y una transformación:
+              <code>{header:identifier | split(":", -1)}</code> es la última parte del identificador
+              separada por dos puntos. Los registros que no tienen el campo nombrado se importan sin
+              miniatura. ERB como &lt;&#37;= identifier.split(':').last &#37;&gt; ya no es compatible y
+              se rechaza; un importador que todavía lo tenga hará fallar sus entradas hasta que se
+              cambie la configuración.
             </p>
         labels:
           set: Conjunto (fuente)
