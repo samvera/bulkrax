@@ -303,7 +303,7 @@ module Bulkrax
 
     # Where to read the unzipped files from. Each run of the importer unzips into its own folder, but a run
     # started by rerunning one entry unzips nothing, so it reads from the newest folder an earlier run made.
-    # A run whose unzip failed leaves its folder empty, so empty folders are skipped.
+    # Empty folders are skipped: an unzip that stopped before writing anything can leave one.
     # Writers keep #importer_unzip_path, so a full run never reuses an earlier run's folder.
     def unzipped_path
       current = importer_unzip_path

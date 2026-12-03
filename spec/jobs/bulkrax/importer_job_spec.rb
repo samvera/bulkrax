@@ -183,6 +183,21 @@ module Bulkrax
 
           job.send(:unzip_imported_file, parser)
         end
+
+        it "removes the run's folder when the attachments fail to unzip, so an entry rerun reads an earlier run's files" do
+          stub_csv_parser_defaults(parser)
+          allow(parser).to receive(:zip?).and_return(false)
+          allow(parser).to receive(:zip_file?).with('/tmp/attach.zip').and_return(true)
+          allow(parser).to receive(:parser_fields).and_return(
+            'import_file_path' => '/tmp/metadata.csv',
+            'attachments_zip_path' => '/tmp/attach.zip'
+          )
+          allow(parser).to receive(:copy_file) { File.write(File.join(unzip_tmpdir, 'metadata.csv'), '') }
+          allow(parser).to receive(:unzip_attachments_only).and_raise(Bulkrax::UnzipError, 'unreadable')
+
+          expect { job.send(:unzip_imported_file, parser) }.to raise_error(Bulkrax::UnzipError)
+          expect(Dir.exist?(unzip_tmpdir)).to be false
+        end
       end
 
       context 'when the parser is CSV-only (no zip at all)' do
