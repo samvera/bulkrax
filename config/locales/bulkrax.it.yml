@@ -151,13 +151,26 @@ it:
           override_rights_statement: Se selezionata, utilizza sempre l'istruzione dei diritti selezionata. Se non selezionata, utilizza dc:rights dal record e utilizza il valore fornito solo se dc:rights è vuoto.
           thumbnail_url_html: |
             <p>
-              L'URL miniatura consente la creazione di modelli di base e la sostituzione di qualsiasi informazione identificata nell'URL. Ad esempio:
+              L'URL miniatura viene usato così come è scritto, oppure può indicare campi di ogni record
+              raccolto. I nomi sono i nomi degli elementi presenti nel feed: <code>{field:NAME}</code>
+              legge i metadati del record e <code>{header:NAME}</code> legge l'header OAI. Ad esempio:
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{field:dc:identifier}?size=L
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= record.header.identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{header:identifier | split(":", -1)}?size=L
+            </p>
+            <p>
+              Un nome può comparire solo in un segmento del percorso o nel valore di un parametro della
+              query; schema, host e porta devono essere letterali e ogni valore viene codificato per
+              l'URL automaticamente. Indichi o no un campo, l'impostazione deve essere un URL http o
+              https. Per usare solo una parte di un valore, aggiungere <code>|</code> e una
+              trasformazione: <code>{header:identifier | split(":", -1)}</code> è l'ultima parte
+              dell'identificatore separata dai due punti. I record privi del campo indicato vengono
+              importati senza miniatura. ERB come &lt;&#37;= identifier.split(':').last &#37;&gt; non è
+              più supportato e viene rifiutato; un importatore che lo conserva fa fallire le proprie
+              voci finché l'impostazione non viene modificata.
             </p>
         labels:
           set: Set (fonte)

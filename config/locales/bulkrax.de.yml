@@ -151,13 +151,26 @@ de:
           override_rights_statement: Wenn diese Option aktiviert ist, wird immer die ausgewählte Rechteanweisung verwendet. Wenn sie deaktiviert ist, wird dc:rights aus dem Datensatz verwendet und der angegebene Wert nur dann, wenn dc:rights leer ist.
           thumbnail_url_html: |
             <p>
-              Die Thumbnail-URL ermöglicht die Verwendung einfacher Vorlagen und das Ersetzen beliebiger Informationen in der URL. Zum Beispiel:
+              Die Thumbnail-URL wird so verwendet, wie sie eingegeben wurde, oder sie kann Felder aus jedem
+              geernteten Datensatz benennen. Die Namen sind die Elementnamen im Feed: <code>{field:NAME}</code>
+              liest die Metadaten des Datensatzes, <code>{header:NAME}</code> liest den OAI-Header. Zum Beispiel:
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{field:dc:identifier}?size=L
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= record.header.identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{header:identifier | split(":", -1)}?size=L
+            </p>
+            <p>
+              Ein Name darf nur in einem Pfadsegment oder in einem Abfragewert vorkommen; Schema, Host und
+              Port müssen wörtlich angegeben werden, und jeder Wert wird für Sie URL-codiert. Die
+              Einstellung muss eine http- oder https-URL sein, auch wenn sie kein Feld benennt. Um nur
+              einen Teil eines Wertes zu verwenden, fügen Sie <code>|</code> und eine Umwandlung hinzu:
+              <code>{header:identifier | split(":", -1)}</code> ist der letzte durch Doppelpunkt
+              getrennte Teil des Identifikators. Datensätze ohne das genannte Feld werden ohne Thumbnail
+              importiert. ERB wie &lt;&#37;= identifier.split(':').last &#37;&gt; wird nicht mehr
+              unterstützt und wird abgelehnt; ein Importer mit einer solchen Einstellung lässt seine
+              Einträge fehlschlagen, bis die Einstellung geändert wird.
             </p>
         labels:
           set: Menge (Quelle)

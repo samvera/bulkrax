@@ -153,13 +153,24 @@ en:
           override_rights_statement: If checked, always use the selected rights statement. If unchecked, use dc:rights from the record and only use the provided value if dc:rights is blank.
           thumbnail_url_html: |
             <p>
-              The Thumbnail URL allows for basic templating and substitution on any identified information in to the url. For example:
+              The Thumbnail URL is used as written, or it can name fields from each harvested record.
+              Names are the element names in the feed: <code>{field:NAME}</code> reads the record's
+              metadata and <code>{header:NAME}</code> reads the OAI header. For example:
             </p>
             <p>
-              http://commons.ptsem.edu/?cover=&lt;&#37;= identifier.split(':').last &#37;&gt;&amp;size=L
+              https://images.example.org/thumb/{field:dc:identifier}?size=L
             </p>
             <p>
-              http://commons.ptsem.edu/?cover=&lt;&#37;= record.header.identifier.split(':').last &#37;&gt;&amp;size=L
+              https://images.example.org/thumb/{header:identifier | split(":", -1)}?size=L
+            </p>
+            <p>
+              A name may only appear in a path segment or a query value; the scheme, host and port must
+              be literal, and each value is URL encoded for you. Whether or not it names a field, the
+              setting must be an http or https URL. To use part of a value, add <code>|</code> and a
+              transform: <code>{header:identifier | split(":", -1)}</code> is the last colon-separated
+              piece of the identifier. Records without the named field are imported without a thumbnail.
+              ERB such as &lt;&#37;= identifier.split(':').last &#37;&gt; is no longer supported and is
+              rejected; an importer that still has one fails its entries until the setting is changed.
             </p>
         labels:
           set: Set (source)

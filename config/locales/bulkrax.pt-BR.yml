@@ -151,13 +151,26 @@ pt-BR:
           override_rights_statement: Se selecionada, use sempre a declaração de direitos escolhida. Se desmarcada, use o valor de dc:rights do registro e utilize o valor fornecido somente se dc:rights estiver em branco.
           thumbnail_url_html: |
             <p>
-              A URL em miniatura permite a criação de modelos básicos e a substituição de qualquer informação identificada na URL. Por exemplo:
+              A URL em miniatura é usada exatamente como foi escrita, ou pode nomear campos de cada
+              registro coletado. Os nomes são os nomes dos elementos do feed: <code>{field:NAME}</code>
+              lê os metadados do registro e <code>{header:NAME}</code> lê o cabeçalho OAI. Por exemplo:
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{field:dc:identifier}?size=L
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= record.header.identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{header:identifier | split(":", -1)}?size=L
+            </p>
+            <p>
+              Um nome só pode aparecer em um segmento do caminho ou no valor de um parâmetro de consulta;
+              o esquema, o host e a porta devem ser literais, e cada valor é codificado para a URL
+              automaticamente. Nomeie ou não um campo, a configuração deve ser uma URL http ou https.
+              Para usar apenas parte de um valor, acrescente <code>|</code> e uma transformação:
+              <code>{header:identifier | split(":", -1)}</code> é a última parte do identificador
+              separada por dois-pontos. Registros sem o campo indicado são importados sem miniatura.
+              ERB como &lt;&#37;= identifier.split(':').last &#37;&gt; não é mais suportado e é
+              rejeitado; um importador que ainda tenha um falhará suas entradas até que a configuração
+              seja alterada.
             </p>
         labels:
           set: Conjunto (fonte)
