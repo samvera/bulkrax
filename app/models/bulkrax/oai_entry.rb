@@ -23,12 +23,21 @@ module Bulkrax
       record.header.set_spec
     end
 
-    def context
-      @context ||= OpenStruct.new(record: record, identifier: record.header.identifier)
-    end
-
+    # The importer's thumbnail_url setting, rendered against this record.  The setting is data, not
+    # code; see {Bulkrax::OaiThumbnailUrl} for the supported syntax.
+    #
+    # @return [String, nil] nil when there is no setting, or when this record cannot supply a value
+    #         the setting names
+    # @raise [Bulkrax::OaiThumbnailUrl::InvalidTemplate] when the setting is malformed or is not an
+    #         http(s) URL
     def thumbnail_url
-      ERB.new(parser.parser_fields['thumbnail_url']).result(context.instance_eval { binding })
+      template = parser.parser_fields&.fetch('thumbnail_url', nil)
+      return if template.blank?
+
+      Bulkrax::OaiThumbnailUrl.render(template: template, record: record)
+    rescue Bulkrax::OaiRecordFields::UnresolvedField => e
+      Rails.logger.warn("Bulkrax skipped the thumbnail URL for #{identifier}: #{e.message}")
+      nil
     end
 
     def build_metadata
@@ -90,7 +99,10 @@ module Bulkrax
     end
 
     def add_thumbnail_url
-      add_metadata('thumbnail_url', thumbnail_url)
+      url = thumbnail_url
+      return if url.blank?
+
+      add_metadata('thumbnail_url', url)
     end
 
     # Retrieve list of collections for the entry; add to collection_ids

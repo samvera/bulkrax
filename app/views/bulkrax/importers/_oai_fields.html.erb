@@ -31,15 +31,22 @@
   <%= fi.input :thumbnail_url, required: false, as: :string, input_html: { value: importer.parser_fields['thumbnail_url'] } %>
   <div class="help-block well well-sm">
     <p>
-      The Thumbnail URL allows for basic templating and substitution on any identified information in to the url. For example:
+      Use an HTTP(S) URL, with optional metadata substitutions such as <code>{field:NAME}</code>
+      and OAI header values such as <code>{header:NAME}</code>.
     </p>
 
     <p>
-      http://commons.ptsem.edu/?cover=<&#37= identifier.split(':').last &#37>&size=L
+      https://images.example.org/thumb/{field:dc:identifier}?size=L
     </p>
 
     <p>
-      http://commons.ptsem.edu/?cover=<&#37= record.header.identifier.split(':').last &#37>&size=L
+      https://images.example.org/thumb/{header:identifier | split(&quot;:&quot;, -1)}?size=L
+    </p>
+    <p>
+      Substitutions go in path segments or query values. The scheme, host, and port must be literal.
+      Values are URL encoded after optional text transforms. If a field cannot be resolved, the record
+      is imported without a thumbnail. Migrate or clear saved ERB settings before resuming scheduled
+      imports; entries fail while the setting is invalid.
     </p>
   </div>
 </div>

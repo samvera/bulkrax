@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OAI-PMH xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <responseDate>2026-11-21T00:00:00Z</responseDate>
+  <request verb="GetRecord">http://oai.bulkrax.test/OAI-script?identifier=oai:bulkrax.test:thumb-2&amp;metadataPrefix=oai_dc&amp;verb=GetRecord</request>
+  <GetRecord>
+    <record>
+      <header>
+        <identifier>oai:bulkrax.test:thumb-2</identifier>
+        <datestamp>2026-01-02T03:04:06Z</datestamp>
+        <setSpec>bulkrax:books</setSpec>
+      </header>
+      <metadata>
+        <oai_dc:dc xmlns:oai_dc="http://www.openarchives.org/OAI/2.0/oai_dc/"
+                   xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:title>A Record Without An Identifier</dc:title>
+        </oai_dc:dc>
+      </metadata>
+    </record>
+  </GetRecord>
+</OAI-PMH>

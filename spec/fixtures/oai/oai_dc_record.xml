@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OAI-PMH xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <responseDate>2026-11-21T00:00:00Z</responseDate>
+  <request verb="GetRecord">http://oai.bulkrax.test/OAI-script?identifier=oai:bulkrax.test:thumb-1&amp;metadataPrefix=oai_dc&amp;verb=GetRecord</request>
+  <GetRecord>
+    <record>
+      <header>
+        <identifier>oai:bulkrax.test:thumb-1</identifier>
+        <datestamp>2026-01-02T03:04:05Z</datestamp>
+        <setSpec>bulkrax:books</setSpec>
+      </header>
+      <metadata>
+        <oai_dc:dc xmlns:oai_dc="http://www.openarchives.org/OAI/2.0/oai_dc/"
+                   xmlns:dc="http://purl.org/dc/elements/1.1/"
+                   xmlns:bulkrax="http://bulkrax.test/ns/local/">
+          <dc:title>A Record With A Thumbnail</dc:title>
+          <dc:identifier></dc:identifier>
+          <dc:identifier>ark:/12345/abcde</dc:identifier>
+          <dc:identifier>ark:/12345/zzzzz</dc:identifier>
+          <dc:subject>maps/charts &amp; plans</dc:subject>
+          <dc:description>{field:dc:title}</dc:description>
+          <dc:rights> </dc:rights>
+          <bulkrax:segment>..</bulkrax:segment>
+          <bulkrax:thumbnail>
+            <bulkrax:code>LOC 7/9</bulkrax:code>
+          </bulkrax:thumbnail>
+        </oai_dc:dc>
+      </metadata>
+    </record>
+  </GetRecord>
+</OAI-PMH>

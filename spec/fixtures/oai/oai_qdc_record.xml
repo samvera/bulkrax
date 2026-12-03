@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OAI-PMH xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <responseDate>2026-11-21T00:00:00Z</responseDate>
+  <request verb="GetRecord">http://oai.bulkrax.test/OAI-script?identifier=oai:bulkrax.test:qdc-1&amp;metadataPrefix=oai_qdc&amp;verb=GetRecord</request>
+  <GetRecord>
+    <record>
+      <header>
+        <identifier>oai:bulkrax.test:qdc-1</identifier>
+        <datestamp>2026-02-03T04:05:06Z</datestamp>
+        <setSpec>bulkrax:serials</setSpec>
+      </header>
+      <metadata>
+        <oai_qdc:qualifieddc xmlns:oai_qdc="http://worldcat.org/xmlschemas/qdc-1.0/"
+                             xmlns:dc="http://purl.org/dc/elements/1.1/"
+                             xmlns:dcterms="http://purl.org/dc/terms/">
+          <dc:title>A Qualified Dublin Core Record</dc:title>
+          <dc:identifier>dc-identifier-1</dc:identifier>
+          <dcterms:identifier>dcterms-identifier-1</dcterms:identifier>
+          <dcterms:isPartOf>
+            <dcterms:title>Series One</dcterms:title>
+          </dcterms:isPartOf>
+          <thumbnail>unqualified-thumb</thumbnail>
+          <dc:language>English</dc:language>
+          <alias:language xmlns:alias="http://purl.org/dc/elements/1.1/">French</alias:language>
+          <cover xmlns="urn:example:primary">Primary</cover>
+          <cover xmlns="urn:example:secondary">Secondary</cover>
+          <dc:format>Book</dc:format>
+          <dc:format xmlns:dc="urn:example:alternate">Print</dc:format>
+        </oai_qdc:qualifieddc>
+      </metadata>
+    </record>
+  </GetRecord>
+</OAI-PMH>

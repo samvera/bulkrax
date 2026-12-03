@@ -118,6 +118,356 @@ module Bulkrax
       end
     end
 
+    describe 'thumbnail_url substitution' do
+      # Builds a "real" entry from a local fixture; no network access is involved.
+      def entry_for(thumbnail_url:, fixture: 'oai_dc_record.xml', identifier: 'oai:bulkrax.test:thumb-1',
+                    parser_class_name: 'Bulkrax::OaiDcParser', metadata_prefix: 'oai_dc')
+        Bulkrax::EntrySpecHelper.entry_for(
+          data: File.read("./spec/fixtures/oai/#{fixture}"),
+          identifier: identifier,
+          parser_class_name: parser_class_name,
+          parser_fields: {
+            'base_url' => 'http://oai.bulkrax.test/OAI-script',
+            'metadata_prefix' => metadata_prefix,
+            'thumbnail_url' => thumbnail_url
+          }
+        )
+      end
+
+      describe '#thumbnail_url' do
+        context 'when the setting is blank' do
+          it 'is nil for an empty string' do
+            expect(entry_for(thumbnail_url: '').thumbnail_url).to be_nil
+          end
+
+          it 'is nil when unset' do
+            expect(entry_for(thumbnail_url: nil).thumbnail_url).to be_nil
+          end
+        end
+
+        context 'when the setting has no selectors' do
+          it 'returns the literal URL unchanged' do
+            url = 'https://images.example.org/static/thumb.png?size=L&flag'
+            expect(entry_for(thumbnail_url: url).thumbnail_url).to eq(url)
+          end
+
+          it 'keeps an encoded literal URL byte for byte' do
+            url = 'https://images.example.org:8443/caf%C3%A9/thumb.png?q=a%26b#top'
+            expect(entry_for(thumbnail_url: url).thumbnail_url).to eq(url)
+          end
+
+          it 'rejects a non-http(s) literal URL rather than passing it along' do
+            entry = entry_for(thumbnail_url: 'file:///srv/thumbs/default.png')
+            expect { entry.thumbnail_url }
+              .to raise_error(Bulkrax::OaiThumbnailUrl::InvalidTemplate, /scheme, host and port/)
+          end
+
+          ['ftp://images.example.org/thumb.png',
+           'images.example.org/thumb.png',
+           '/thumbs/default.png',
+           'https://images.example.org:70000/thumb.png',
+           'https://images.example.org:abc/thumb.png',
+           'https://images.example.org/thumb .png'].each do |url|
+            it "rejects the malformed literal URL #{url.inspect} with migration guidance" do
+              entry = entry_for(thumbnail_url: url)
+              expect { entry.thumbnail_url }
+                .to raise_error(Bulkrax::OaiThumbnailUrl::InvalidTemplate, /\{field:/)
+            end
+          end
+        end
+
+        context 'with a named metadata field' do
+          it 'substitutes and encodes a path segment' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org/thumb/{field:dc:identifier}')
+            expect(entry.thumbnail_url).to eq('https://images.example.org/thumb/ark%3A%2F12345%2Fabcde')
+          end
+
+          it 'substitutes and encodes a query value' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org/thumb?cover={field:dc:identifier}&size=L')
+            expect(entry.thumbnail_url).to eq('https://images.example.org/thumb?cover=ark%3A%2F12345%2Fabcde&size=L')
+          end
+
+          it 'keeps a literal port and multiple selectors' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org:8443/{field:dc:identifier}/full?label={field:dc:title}')
+            expect(entry.thumbnail_url)
+              .to eq('https://images.example.org:8443/ark%3A%2F12345%2Fabcde/full?label=A+Record+With+A+Thumbnail')
+          end
+
+          it 'uses the first nonblank value when the field repeats' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org/?id={field:dc:identifier}')
+            expect(entry.thumbnail_url).to eq('https://images.example.org/?id=ark%3A%2F12345%2Fabcde')
+          end
+
+          it 'encodes reserved URL characters so they cannot add delimiters' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org/{field:dc:subject}?q={field:dc:subject}')
+            expect(entry.thumbnail_url)
+              .to eq('https://images.example.org/maps%2Fcharts%20%26%20plans?q=maps%2Fcharts+%26+plans')
+          end
+
+          it 'does not rescan a field value that looks like a selector' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org/{field:dc:description}')
+            expect(entry.thumbnail_url).to eq('https://images.example.org/%7Bfield%3Adc%3Atitle%7D')
+          end
+
+          it 'encodes a value that is only dots so it cannot move the path' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org/thumb/{field:bulkrax:segment}/full.png')
+            expect(entry.thumbnail_url).to eq('https://images.example.org/thumb/%2E%2E/full.png')
+          end
+
+          it 'reads a nested field that Bulkrax does not map' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org/{field:bulkrax:code}')
+            expect(entry.thumbnail_url).to eq('https://images.example.org/LOC%207%2F9')
+          end
+        end
+
+        context 'with a header selector' do
+          it 'uses the OAI header identifier rather than a metadata identifier' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org/?h={header:identifier}&m={field:dc:identifier}')
+            expect(entry.thumbnail_url)
+              .to eq('https://images.example.org/?h=oai%3Abulkrax.test%3Athumb-1&m=ark%3A%2F12345%2Fabcde')
+          end
+
+          it 'supports the other literal header fields' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org/?d={header:datestamp}&s={header:setSpec}')
+            expect(entry.thumbnail_url).to eq('https://images.example.org/?d=2026-01-02T03%3A04%3A05Z&s=bulkrax%3Abooks')
+          end
+
+          it 'rejects an unknown header field' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org/{header:nope}')
+            expect { entry.thumbnail_url }.to raise_error(Bulkrax::OaiThumbnailUrl::InvalidTemplate, /header/)
+          end
+        end
+
+        context 'with a qualified Dublin Core record' do
+          def qdc_entry_for(thumbnail_url:)
+            entry_for(thumbnail_url: thumbnail_url,
+                      fixture: 'oai_qdc_record.xml',
+                      identifier: 'oai:bulkrax.test:qdc-1',
+                      parser_class_name: 'Bulkrax::OaiQualifiedDcParser',
+                      metadata_prefix: 'oai_qdc')
+          end
+
+          it 'distinguishes qualified names that share a local name' do
+            expect(qdc_entry_for(thumbnail_url: 'https://images.example.org/?i={field:dc:identifier}').thumbnail_url)
+              .to eq('https://images.example.org/?i=dc-identifier-1')
+            expect(qdc_entry_for(thumbnail_url: 'https://images.example.org/?i={field:dcterms:identifier}').thumbnail_url)
+              .to eq('https://images.example.org/?i=dcterms-identifier-1')
+          end
+
+          it 'skips the thumbnail when a bare local name is ambiguous' do
+            expect(qdc_entry_for(thumbnail_url: 'https://images.example.org/?i={field:identifier}').thumbnail_url).to be_nil
+          end
+
+          it 'accepts a bare local name that is unambiguous' do
+            expect(qdc_entry_for(thumbnail_url: 'https://images.example.org/?t={field:thumbnail}').thumbnail_url)
+              .to eq('https://images.example.org/?t=unqualified-thumb')
+          end
+
+          it 'reads a nested qualified field' do
+            expect(qdc_entry_for(thumbnail_url: 'https://images.example.org/?s={field:dcterms:title}').thumbnail_url)
+              .to eq('https://images.example.org/?s=Series+One')
+          end
+
+          it 'treats aliases for the same namespace as one field' do
+            expect(qdc_entry_for(thumbnail_url: 'https://images.example.org/{field:language}').thumbnail_url)
+              .to eq('https://images.example.org/English')
+          end
+
+          it 'skips fields with the same name in distinct default namespaces' do
+            expect(qdc_entry_for(thumbnail_url: 'https://images.example.org/{field:cover}').thumbnail_url).to be_nil
+          end
+
+          it 'skips a qualified name bound to distinct namespaces in the record' do
+            expect(qdc_entry_for(thumbnail_url: 'https://images.example.org/{field:dc:format}').thumbnail_url).to be_nil
+          end
+        end
+
+        context 'when the field cannot be resolved for a record' do
+          it 'skips the thumbnail when the field is absent' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org/{field:dc:spatial}')
+            expect(entry.thumbnail_url).to be_nil
+          end
+
+          it 'skips the thumbnail when the field is blank' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org/{field:dc:rights}')
+            expect(entry.thumbnail_url).to be_nil
+          end
+
+          it 'skips only the records that are missing the field' do
+            template = 'https://images.example.org/thumb/{field:dc:identifier}'
+            first = entry_for(thumbnail_url: template)
+            second = entry_for(thumbnail_url: template,
+                               fixture: 'oai_dc_record_without_identifier.xml',
+                               identifier: 'oai:bulkrax.test:thumb-2')
+            third = entry_for(thumbnail_url: template)
+
+            expect(first.thumbnail_url).to eq('https://images.example.org/thumb/ark%3A%2F12345%2Fabcde')
+            expect(second.thumbnail_url).to be_nil
+            expect(third.thumbnail_url).to eq('https://images.example.org/thumb/ark%3A%2F12345%2Fabcde')
+          end
+        end
+
+        context 'with legacy template syntax' do
+          ['http://images.example.org/?cover=<%= identifier %>',
+           'http://images.example.org/?cover=<%= record.header.identifier %>',
+           'http://images.example.org/?cover=%>'].each do |template|
+            it "rejects #{template.inspect} with a migration hint" do
+              entry = entry_for(thumbnail_url: template)
+              expect { entry.thumbnail_url }
+                .to raise_error(Bulkrax::OaiThumbnailUrl::InvalidTemplate, /\{field:/)
+            end
+          end
+        end
+
+        context 'with a malformed selector' do
+          ['https://images.example.org/{field}',
+           'https://images.example.org/{field:}',
+           'https://images.example.org/{ field:dc:title }',
+           'https://images.example.org/{fields:dc:title}',
+           'https://images.example.org/{record:dc:title}',
+           'https://images.example.org/{field:dc:title',
+           'https://images.example.org/field:dc:title}',
+           'https://images.example.org/{{field:dc:title}}'].each do |template|
+            it "rejects #{template.inspect}" do
+              entry = entry_for(thumbnail_url: template)
+              expect { entry.thumbnail_url }.to raise_error(Bulkrax::OaiThumbnailUrl::InvalidTemplate)
+            end
+          end
+        end
+
+        context 'with a selector outside the path or query value' do
+          ['https://{field:dc:identifier}.example.org/thumb',
+           'https://images.example.org:{field:dc:identifier}/thumb',
+           'https://user{field:dc:title}@images.example.org/thumb',
+           '{field:dc:identifier}://images.example.org/thumb',
+           'images.example.org/{field:dc:identifier}',
+           '/thumbs/{field:dc:identifier}',
+           '//images.example.org/{field:dc:identifier}',
+           'ftp://images.example.org/{field:dc:identifier}',
+           'https://images.example.org/thumb?{field:dc:title}=1',
+           'https://images.example.org/thumb#frag-{field:dc:title}'].each do |template|
+            it "rejects #{template.inspect}" do
+              entry = entry_for(thumbnail_url: template)
+              expect { entry.thumbnail_url }.to raise_error(Bulkrax::OaiThumbnailUrl::InvalidTemplate)
+            end
+          end
+        end
+      end
+
+      describe 'templated URL authority' do
+        %w[https://:8443 https://images.example.org:abc https://images.example.org:70000 https://images.example.org:].each do |origin|
+          it "rejects an invalid authority: #{origin}" do
+            entry = entry_for(thumbnail_url: "#{origin}/{field:dc:title}")
+            expect { entry.thumbnail_url }.to raise_error(Bulkrax::OaiThumbnailUrl::InvalidTemplate, /scheme, host and port/)
+          end
+        end
+
+        it 'preserves a bracketed IPv6 host and explicit port' do
+          entry = entry_for(thumbnail_url: 'https://[2001:db8::1]:8443/{field:dc:title}')
+          expect(entry.thumbnail_url).to eq('https://[2001:db8::1]:8443/A%20Record%20With%20A%20Thumbnail')
+        end
+
+        context 'at the boundary between the host and the rest of the URL' do
+          ['https://images.example.org {field:dc:identifier}',
+           "https://images.example.org\t{field:dc:identifier}",
+           'https://images.example.org thumb/{field:dc:identifier}',
+           'https://images.example.org:8443 ?id={field:dc:identifier}'].each do |template|
+            it "rejects #{template.inspect} rather than inferring a path" do
+              entry = entry_for(thumbnail_url: template)
+              expect { entry.thumbnail_url }
+                .to raise_error(Bulkrax::OaiThumbnailUrl::InvalidTemplate, /'\/', '\?' or '#'/)
+            end
+          end
+
+          it 'accepts a path selector immediately after the host' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org/{field:dc:identifier}')
+            expect(entry.thumbnail_url).to eq('https://images.example.org/ark%3A%2F12345%2Fabcde')
+          end
+
+          it 'accepts a query selector immediately after the host' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org?id={field:dc:identifier}')
+            expect(entry.thumbnail_url).to eq('https://images.example.org?id=ark%3A%2F12345%2Fabcde')
+          end
+
+          it 'accepts quoted whitespace and delimiters in a transform argument' do
+            entry = entry_for(thumbnail_url: 'https://images.example.org/{field:dc:title | replace(" ", "-") | downcase}')
+            expect(entry.thumbnail_url).to eq('https://images.example.org/a-record-with-a-thumbnail')
+          end
+        end
+      end
+
+      describe '#add_thumbnail_url' do
+        before do
+          allow(Bulkrax.object_factory).to receive(:search_by_property).and_return(nil)
+          # Keeps the remote file name lookup (a HEAD request) out of these examples.
+          allow(Bulkrax::Importer).to receive(:safe_uri_filename).and_return('thumb.png')
+        end
+
+        it 'adds the resolved URL as a remote file' do
+          entry = entry_for(thumbnail_url: 'https://images.example.org/thumb/{field:dc:identifier}')
+          entry.build_metadata
+
+          remote_files = entry.parsed_metadata['remote_files']
+          expect(remote_files.length).to eq(1)
+          expect(remote_files.first.symbolize_keys[:url]).to eq('https://images.example.org/thumb/ark%3A%2F12345%2Fabcde')
+        end
+
+        it 'omits thumbnail metadata when the setting is blank' do
+          entry = entry_for(thumbnail_url: '')
+          entry.build_metadata
+
+          expect(entry.parsed_metadata['remote_files']).to be_blank
+          expect(entry.parsed_metadata).not_to have_key('thumbnail_url')
+        end
+
+        it 'omits thumbnail metadata when the field is missing for the record' do
+          entry = entry_for(thumbnail_url: 'https://images.example.org/thumb/{field:dc:spatial}')
+          entry.build_metadata
+
+          expect(entry.parsed_metadata['remote_files']).to be_blank
+          expect(entry.parsed_metadata).not_to have_key('thumbnail_url')
+        end
+
+        it 'produces no metadata and no attachment when the setting is invalid' do
+          entry = entry_for(thumbnail_url: 'https://images.example.org/?cover=<%= identifier %>')
+
+          expect { entry.build_metadata }.to raise_error(Bulkrax::OaiThumbnailUrl::InvalidTemplate)
+          expect(entry.parsed_metadata['remote_files']).to be_blank
+          expect(entry.parsed_metadata).not_to have_key('thumbnail_url')
+        end
+
+        ['file:///srv/thumbs/default.png',
+         'https://images.example.org {field:dc:identifier}'].each do |setting|
+          it "never hands #{setting.inspect} to attachment handling" do
+            entry = entry_for(thumbnail_url: setting)
+
+            expect { entry.build_metadata }.to raise_error(Bulkrax::OaiThumbnailUrl::InvalidTemplate)
+            expect(Bulkrax::Importer).not_to have_received(:safe_uri_filename)
+            expect(entry.parsed_metadata['remote_files']).to be_blank
+            expect(entry.parsed_metadata).not_to have_key('thumbnail_url')
+          end
+        end
+
+        it 'skips only the thumbnail when the record cannot supply the value' do
+          entry = entry_for(thumbnail_url: 'https://images.example.org/thumb/{field:dc:spatial}')
+          entry.build_metadata
+
+          expect(Bulkrax::Importer).not_to have_received(:safe_uri_filename)
+          expect(entry.parsed_metadata['remote_files']).to be_blank
+          expect(entry.parsed_metadata[entry.work_identifier]).to eq(['oai:bulkrax.test:thumb-1'])
+        end
+
+        it 'fails the entry rather than the rest of the import when the setting is invalid' do
+          entry = entry_for(thumbnail_url: 'https://images.example.org/?cover=<%= identifier %>')
+          entry.save! # a status can only be recorded for a persisted entry
+
+          expect { entry.build_for_importer }.not_to raise_error
+          expect(entry.status).to eq('Failed')
+          expect(entry.parsed_metadata['remote_files']).to be_blank
+        end
+      end
+    end
+
     context 'with specified admin set' do
       let(:mapping) do
         {
