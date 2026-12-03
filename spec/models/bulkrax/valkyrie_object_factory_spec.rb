@@ -929,6 +929,17 @@ module Bulkrax
           expect(reloaded(work).member_ids).to eq [file_set.id]
         end
 
+        it "removes the file it prepared when another run of the row attached the file set while this one waited for the lock" do
+          expect do
+            run_again(file_set) do |factory|
+              allow(factory).to receive(:acquire_lock_for).and_wrap_original do |original, *args, &block|
+                described_class.add_child_to_parent_work(parent: work, child: file_set)
+                original.call(*args, &block)
+              end
+            end
+          end.not_to change(Hyrax::UploadedFile, :count)
+        end
+
         it "prepares the file before locking its work, as a download can outlast the lock" do
           prepared = false
           run_again(file_set) do |factory|

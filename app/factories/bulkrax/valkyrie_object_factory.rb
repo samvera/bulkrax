@@ -820,7 +820,10 @@ module Bulkrax
       acquire_lock_for(parent.id) do
         # The query cache would otherwise give the work as read before the lock, losing another job's members
         ActiveRecord::Base.uncached do
-          next unless needs_attaching?(file_set, parent)
+          unless needs_attaching?(file_set, parent)
+            upload&.destroy
+            next
+          end
 
           parent = self.class.find(parent.id)
           file_set = inherit_work_visibility(parent, file_set) if Array(attrs[:visibility]).all?(&:blank?)
