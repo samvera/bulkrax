@@ -82,7 +82,7 @@ module Bulkrax
     describe '#update_file_set' do
       let(:work) { double('work', id: 'work-1') }
       let(:holders) { [] }
-      let(:file_set) { double('file set', attributes: {}, in_works: holders, changed?: false, save!: true) }
+      let(:file_set) { double('file set', id: 'fs-id', attributes: {}, in_works: holders, changed?: false, save!: true) }
       let(:actor) { instance_double(Hyrax::Actors::FileSetActor, update_metadata: true, attach_to_work: true) }
       let(:row) { { 'parents' => ['work-1'] } }
       let(:factory) do
@@ -94,6 +94,8 @@ module Bulkrax
         factory.instance_variable_set(:@object, file_set)
         allow(factory).to receive(:find_record).with('work-1', anything).and_return([nil, work])
         allow(Hyrax::Actors::FileSetActor).to receive(:new).and_return(actor)
+        allow(actor).to receive(:attach_to_work) { allow(file_set).to receive(:in_works).and_return([work]) }
+        allow(factory).to receive(:acquire_lock_for) { |&block| block.call }
       end
 
       it "attaches a file set no work holds to the row's work, as the row stopped before attaching it" do
@@ -103,11 +105,31 @@ module Bulkrax
       end
 
       it "saves the work's visibility, which attaching gives the file set" do
-        allow(actor).to receive(:attach_to_work) { allow(file_set).to receive(:changed?).and_return(true) }
+        allow(actor).to receive(:attach_to_work) do
+          allow(file_set).to receive_messages(in_works: [work], changed?: true)
+        end
 
         factory.send(:update_file_set, {})
 
         expect(file_set).to have_received(:save!)
+      end
+
+      it 'attaches nothing when another run of the row attached it while this one waited for the lock' do
+        allow(factory).to receive(:acquire_lock_for) do |&block|
+          allow(file_set).to receive(:in_works).and_return([work])
+          block.call
+        end
+
+        factory.send(:update_file_set, {})
+
+        expect(actor).not_to have_received(:attach_to_work)
+      end
+
+      it "fails the row when the work's save did not keep the file set" do
+        allow(actor).to receive(:attach_to_work)
+
+        expect { factory.send(:update_file_set, {}) }
+          .to raise_error(StandardError, 'fs-1: could not attach this file set to work-1')
       end
 
       context 'when its work already holds it' do
