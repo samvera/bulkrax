@@ -4,6 +4,7 @@ module Bulkrax
   # rubocop:disable Metrics/ClassLength
   class ObjectFactory < ObjectFactoryInterface
     include Bulkrax::FileFactory
+    include Bulkrax::Lockable
 
     ##
     # @!group Class Method Interface
@@ -321,21 +322,30 @@ module Bulkrax
     def row_parent_to_attach
       parent_reference = Array(attributes[related_parents_parsed_mapping]).first
       work = find_record(parent_reference, importer_run_id).last if parent_reference.present?
-      return unless work
+      work if work && needs_attaching?(work)
+    end
 
+    def needs_attaching?(work)
       holders = self.class.works_holding(file_set: object)
-      return if holders.any? { |holder| holder.id == work.id }
+      return false if holders.any? { |holder| holder.id == work.id }
       raise StandardError, "#{source_identifier_value}: this file set belongs to #{holders.first.id}; a file set can't belong to more than one work" if holders.any?
 
-      work
+      true
     end
 
     # A row that stopped after Hyrax saved its file set and queued its file, but before attaching it,
     # left the file set without its work
     def attach_to_row_parent(actor, work, attrs)
-      # Locks the work itself, and gives the file set the work's visibility without saving it
-      actor.attach_to_work(work, attrs)
-      object.save! if object.changed?
+      # Hyrax's actor locks the work but appends without checking membership, so two runs of the row at once
+      # would both add the file set
+      acquire_lock_for(object.id) do
+        next unless needs_attaching?(work)
+
+        # Gives the file set the work's visibility without saving it, and ignores a failed save of the work
+        actor.attach_to_work(work, attrs)
+        object.save! if object.changed?
+        raise StandardError, "#{source_identifier_value}: could not attach this file set to #{work.id}" if needs_attaching?(work)
+      end
     end
 
     def handle_remote_file(remote_file:, actor:)
