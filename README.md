@@ -187,7 +187,7 @@ Configuring field mappings is documented in the [Bulkrax Configuration Guide](ht
 
 * The BagIt Parser will import files in the data folder of the bag.
 * The CSV folder will import files in columns named file (located local to the import csv file in a folder called files) or remote_files (where urls are supplied).
-* The OAI parser will import a thumbnail_url specified during import. Pattern matching is supported.
+* The OAI parser will import a thumbnail_url specified during import. The URL may name fields from each harvested record; see [OAI thumbnail URLs](#oai-thumbnail-urls).
 * The XML Parser is not configured to import files by default. To configure URL import, map an incoming element to the remote_files Hyrax property. To map local files for import, we suggest utilizing the `HasLocalProcessing` class injected by the generator.
 
 For example:
@@ -209,6 +209,86 @@ module Bulkrax::HasLocalProcessing
 end
 
 ```
+
+## OAI thumbnail URLs
+
+An OAI importer's **Thumbnail URL** setting is data, not code. It is used exactly as written, or it can
+name values from each harvested record:
+
+```
+https://images.example.org/thumb/{field:dc:identifier}
+https://images.example.org/thumb?cover={field:dc:identifier}&label={field:dc:title}
+https://images.example.org/thumb/{header:identifier}
+```
+
+* `{field:NAME}` reads the record's metadata; `{header:NAME}` reads the OAI header, so a metadata
+  identifier cannot be confused with the header's. The header fields are `identifier`, `datestamp`,
+  `setSpec` and `status`.
+* `NAME` is the element name as written in the feed (for example `dc:identifier`), for any scalar
+  element in the record, however deeply nested and whatever the schema. The importer's field mappings
+  are not involved. Names must resolve to a single XML namespace (or no namespace). Prefixes that
+  name the same namespace are aliases; a bare name (`identifier`) shared by distinct namespaces
+  needs an unambiguous prefix. For a repeated field, the first nonblank value in document order is used.
+* A name may only appear in a path segment or a query value. The scheme, host and port must be
+  literal, and the scheme must be `http` or `https`. Each value is URL encoded once for the component
+  it lands in, so feed text cannot add URL delimiters or change where the thumbnail is fetched from.
+* Every setting is checked as a URL, whether or not it names a field. A plain URL must be a valid
+  `http` or `https` URL - other schemes (`file:`, `ftp:`, `javascript:`, `data:`), host-relative
+  paths and malformed URLs are rejected rather than passed along as a thumbnail URL. A valid plain
+  URL is used byte for byte; nothing is normalized or re-encoded for you.
+* The URL authority (host and optional port) must be followed by `/`, `?`, `#`, or nothing at all.
+  Bulkrax rejects stray whitespace at this boundary rather than inferring a path.
+* Values are substituted in a single pass and are never read back as a selector. Optional text
+  transforms run left to right before URL encoding. They do not evaluate Ruby, patterns, or expressions.
+* If the record has no nonblank value for a name, or a bare local name is ambiguous for that record,
+  that record is imported without a thumbnail and the reason is logged. The rest of the harvest is
+  unaffected.
+* A malformed setting - a bad selector, a selector outside a path segment or query value, or the ERB
+  syntax earlier versions evaluated - fails the entry with a message telling the operator what to
+  change. Validation happens every time the URL is rendered, so saved and scheduled importers cannot
+  bypass it.
+
+### Optional text transforms
+
+Add a transform to a selector with `|`, for example
+`{header:identifier | split(":", -1) | downcase}` turns `oai:archive:MS42` into `ms42`.
+Arguments are double-quoted strings (with JSON string escapes), except for the split position.
+
+| Transform | Behavior |
+| --- | --- |
+| `split(":", 2)` | Split on literal text and select a piece: `1` is the first, `-1` is the last, and `0` is invalid. Empty pieces count as positions. |
+| `downcase` | Lowercase the value. IDs retain their original case unless explicitly transformed. |
+| `remove_prefix("local:")` | Remove one exact leading match, if present. |
+| `remove_suffix(".tif")` | Remove one exact trailing match, if present. |
+| `replace(" ", "-")` | Replace every exact occurrence with literal text. |
+
+An empty split separator or replacement search string is invalid. An out-of-range split position
+or a blank result skips that record's thumbnail. A selector allows at most eight transforms,
+128 bytes per quoted argument, and 16 KiB for each intermediate field value.
+
+### Migrating an existing OAI importer
+
+Earlier versions evaluated this setting as an ERB template, for example
+`http://commons.ptsem.edu/?cover=<%= identifier.split(':').last %>&size=L`. Those settings are now
+rejected, and so are settings that are not valid `http`/`https` URLs, which earlier versions passed
+along as written. An OAI importer that still has one will fail its entries until it is changed.
+**Before you resume a scheduled OAI import, migrate or clear the setting:**
+
+1. Edit the importer and replace the ERB with a plain URL or with `{field:NAME}` / `{header:NAME}`
+   selectors. Clear the field if the importer does not need a thumbnail.
+2. If the old template used `identifier.split(':').last`, use
+   `{header:identifier | split(":", -1)}`. Confirm the new selector against your feed, especially if
+   an identifier can end with the delimiter.
+3. Check that the setting is an `http` or `https` URL whose host is followed by `/`, `?`, `#`, or
+   nothing - a `file:`/`ftp:` URL, a bare `images.example.org/thumb.png`, or a stray space after the
+   host is now rejected.
+4. Re-run one record and confirm the thumbnail attached as expected.
+
+Saved settings are never rewritten for you, and nothing is validated at save time: an unmigrated
+importer keeps its old setting and fails its entries each time it runs.
+
+`Bulkrax::OaiEntry#context`, which existed only to supply the ERB binding, has been removed. An
+application that called or overrode it should read what it needs from `record` instead.
 
 ## Customizing Bulkrax
 

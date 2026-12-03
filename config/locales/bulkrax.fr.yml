@@ -151,13 +151,28 @@ fr:
           override_rights_statement: Si cette option est cochée, utiliser systématiquement la déclaration de droits sélectionnée. Sinon, utiliser la valeur de dc:rights de l'enregistrement et uniquement si dc:rights est vide.
           thumbnail_url_html: |
             <p>
-              L'URL de la miniature permet la création de modèles et la substitution de base pour toute information identifiée dans l'URL. Par exemple :
+              L'URL de la miniature est utilisée telle qu'elle est saisie, ou elle peut nommer des champs
+              de chaque enregistrement moissonné. Les noms sont les noms des éléments du flux :
+              <code>{field:NAME}</code> lit les métadonnées de l'enregistrement et
+              <code>{header:NAME}</code> lit l'en-tête OAI. Par exemple :
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{field:dc:identifier}?size=L
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= record.header.identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{header:identifier | split(":", -1)}?size=L
+            </p>
+            <p>
+              Un nom ne peut apparaître que dans un segment de chemin ou dans la valeur d'un paramètre de
+              requête ; le schéma, l'hôte et le port doivent être littéraux, et chaque valeur est encodée
+              pour l'URL automatiquement. Qu'elle nomme un champ ou non, la valeur saisie doit être une
+              URL http ou https. Pour n'utiliser qu'une partie d'une valeur, ajoutez <code>|</code> et une
+              transformation : <code>{header:identifier | split(":", -1)}</code> correspond à la dernière
+              partie de l'identifiant séparée par deux-points. Les enregistrements dépourvus du champ
+              nommé sont importés sans miniature. Les modèles ERB tels que
+              &lt;&#37;= identifier.split(':').last &#37;&gt; ne sont plus pris en charge et sont rejetés ;
+              un importateur qui en conserve un fera échouer ses entrées jusqu'à la modification du
+              paramètre.
             </p>
         labels:
           set: Ensemble (source)

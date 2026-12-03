@@ -151,13 +151,22 @@ zh:
           override_rights_statement: 如果选中，则始终使用选定的权限语句。如果未选中，则使用记录中的 dc:rights，并且仅当 dc:rights 为空时才使用提供的值。
           thumbnail_url_html: |
             <p>
-              缩略图 URL 允许对 URL 中的任何已识别信息进行基本模板化和替换。例如：
+              缩略图 URL 按原样使用，也可以引用每条收割记录中的字段。字段名即 feed 中的元素名称：
+              <code>{field:NAME}</code> 读取记录的元数据，<code>{header:NAME}</code> 读取 OAI 头部。例如：
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{field:dc:identifier}?size=L
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= record.header.identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{header:identifier | split(":", -1)}?size=L
+            </p>
+            <p>
+              字段名只能出现在路径片段或查询参数的值中；协议、主机和端口必须是字面值，每个值都会自动进行
+              URL 编码。无论是否引用字段，该设置都必须是 http 或 https URL。如果只需要值的一部分，可以用
+              <code>|</code> 添加转换：<code>{header:identifier | split(":", -1)}</code> 表示标识符中
+              以冒号分隔的最后一段。缺少所引用字段的记录将不带缩略图导入。不再支持
+              &lt;&#37;= identifier.split(':').last &#37;&gt; 这类 ERB 模板，此类设置会被拒绝；仍保留
+              旧设置的导入器会一直导致其条目失败，直到修改该设置。
             </p>
         labels:
           set: 设置（源）
