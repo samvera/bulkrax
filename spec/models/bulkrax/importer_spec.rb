@@ -286,8 +286,12 @@ module Bulkrax
 
       after { FileUtils.rm_rf(base_path) }
 
-      def unzip_folder(run_id)
+      def empty_folder(run_id)
         File.join(base_path, "import_#{stamp}_#{run_id}").tap { |path| FileUtils.mkdir_p(path) }
+      end
+
+      def unzip_folder(run_id)
+        empty_folder(run_id).tap { |path| File.write(File.join(path, 'import.csv'), '') }
       end
 
       it "is the current run's folder when that run unzipped" do
@@ -306,6 +310,13 @@ module Bulkrax
         end
 
         it 'is the folder the newest earlier run unzipped into' do
+          expect(importer.unzipped_path).to eq earlier
+        end
+
+        it 'skips a newer folder left empty by a run whose unzip failed' do
+          empty_folder(importer.importer_runs.last.id)
+          importer.importer_runs.create!
+
           expect(importer.unzipped_path).to eq earlier
         end
       end

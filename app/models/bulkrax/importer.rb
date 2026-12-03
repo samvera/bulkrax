@@ -303,13 +303,14 @@ module Bulkrax
 
     # Where to read the unzipped files from. Each run of the importer unzips into its own folder, but a run
     # started by rerunning one entry unzips nothing, so it reads from the newest folder an earlier run made.
+    # A run whose unzip failed leaves its folder empty, so empty folders are skipped.
     # Writers keep #importer_unzip_path, so a full run never reuses an earlier run's folder.
     def unzipped_path
       current = importer_unzip_path
       return current if Dir.exist?(current)
 
       prefix = File.join(parser.base_path, "import_#{id}_#{created_at.strftime('%Y%m%d%H%M%S')}_")
-      run_folders = Dir.glob("#{prefix}*").select { |path| File.directory?(path) && path.delete_prefix(prefix).match?(/\A\d+\z/) }
+      run_folders = Dir.glob("#{prefix}*").select { |path| File.directory?(path) && path.delete_prefix(prefix).match?(/\A\d+\z/) && !Dir.empty?(path) }
       run_folders.max_by { |path| path.delete_prefix(prefix).to_i } || current
     end
 

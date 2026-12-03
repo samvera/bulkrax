@@ -329,6 +329,7 @@ module Bulkrax
           allow(parser).to receive(:base_path).and_return(base_path)
           importer.current_run(skip_counts: true)
           FileUtils.mkdir_p(earlier)
+          File.write(File.join(earlier, 'bagit.txt'), '')
           importer.importer_runs.create!
         end
 
