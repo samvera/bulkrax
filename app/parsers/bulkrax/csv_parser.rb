@@ -471,18 +471,23 @@ module Bulkrax
       raise StandardError, 'No records were found' if records.blank?
       return [] if importerexporter.metadata_only?
 
-      # Compute once — these don't vary per record.
+      @file_paths ||= begin
+        references = file_references
+        files_dir = path_to_files
+        raise StandardError, "Record references local files but no files directory could be resolved from the import path" if references.present? && files_dir.nil?
+
+        references.map { |reference| existing_file_path(files_dir, reference) }.uniq
+      end
+    end
+
+    def file_references
       file_headers  = Bulkrax::FieldResolver.headers_for_field(Bulkrax.field_mappings[self.class.to_s], 'file')
       split_pattern = self.class.file_split_pattern
-      files_dir     = path_to_files
 
-      @file_paths ||= records.map do |r|
-        raw_values = r.select { |key, _| Bulkrax::FieldResolver.header_for_any?(key, file_headers) }.values.reject(&:blank?)
-        next if raw_values.empty? || record_deleted?(r)
-        raise StandardError, "Record references local files but no files directory could be resolved from the import path" if files_dir.nil?
-
-        raw_values.flat_map { |v| v.split(split_pattern) }.map(&:strip).reject(&:empty?).map { |f| existing_file_path(files_dir, f) }
-      end.flatten.compact.uniq
+      records.reject { |r| record_deleted?(r) }.flat_map do |r|
+        r.select { |key, _| Bulkrax::FieldResolver.header_for_any?(key, file_headers) }.values.reject(&:blank?)
+         .flat_map { |v| v.split(split_pattern) }.map(&:strip).reject(&:empty?)
+      end
     end
 
     # Retrieve the path where we expect to find the files for this import.
@@ -551,14 +556,15 @@ module Bulkrax
     # CSVs inside the zip, which are treated as attachments since the
     # primary CSV was uploaded outside the zip. Strips a single top-level
     # wrapper directory if present, so users can zip either the contents
-    # or the enclosing folder.
+    # or the enclosing folder, unless the CSV's file cells name paths
+    # inside it.
     #
     # @param file_to_unzip [String] absolute path to a .zip
     def unzip_attachments_only(file_to_unzip)
       dest_dir = importer_unzip_path(mkdir: true)
       Zip::File.open(file_to_unzip) do |zip_file|
         entries = real_zip_entries(zip_file)
-        plan = Bulkrax::ZipPlacementPlanner.plan(entries, mode: :attachments_only)
+        plan = Bulkrax::ZipPlacementPlanner.plan(entries, mode: :attachments_only, file_references: file_references)
         plan.placements.each { |entry, dest| extract_to(zip_file, entry, dest_dir, dest) }
       end
     end
