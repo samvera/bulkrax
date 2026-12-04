@@ -1040,6 +1040,16 @@ module Bulkrax
         allow(subject).to receive(:records).and_return([{ source_identifier: 'w1', title: '', delete: 'true' }, { source_identifier: 'w2', title: '' }])
         expect(subject.valid_import?).to be false
       end
+
+      it 'records a failure against its own run when a newer run has started' do
+        run = importer.current_run
+        importer.importer_runs.create!
+        allow(subject).to receive(:records).and_return([{ source_identifier: 'w2', title: '' }])
+
+        subject.valid_import?
+
+        expect(importer.statuses.map(&:runnable)).to eq([run])
+      end
     end
 
     describe '#file_paths' do

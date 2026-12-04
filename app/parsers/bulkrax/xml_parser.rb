@@ -46,7 +46,7 @@ module Bulkrax
       raise StandardError, 'No records found' if records.blank?
       true
     rescue StandardError => e
-      set_status_info(e)
+      set_status_info(e, current_run)
       false
     end
 

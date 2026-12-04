@@ -204,7 +204,7 @@ module Bulkrax
       end
       true
     rescue StandardError => e
-      set_status_info(e)
+      set_status_info(e, current_run)
     end
 
     def rebuild_entries(types_array = nil)

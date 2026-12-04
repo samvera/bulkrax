@@ -28,7 +28,7 @@ module Bulkrax
       record_row_ids
       super
     rescue StandardError => e
-      set_status_info(e)
+      set_status_info(e, current_run)
     end
 
     # Each row's import job skips a relationship to a row this import deletes
@@ -210,7 +210,7 @@ module Bulkrax
 
       file_paths.is_a?(Array)
     rescue StandardError => e
-      set_status_info(e)
+      set_status_info(e, current_run)
       false
     end
 

@@ -12,7 +12,7 @@ unless ENV.fetch('BULKRAX_NO_BAGIT', 'false').to_s == 'true'
       def valid_import?
         return true if import_fields.present?
       rescue => e
-        set_status_info(e)
+        set_status_info(e, current_run)
         false
       end
 
