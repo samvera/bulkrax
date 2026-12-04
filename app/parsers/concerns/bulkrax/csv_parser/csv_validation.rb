@@ -52,14 +52,17 @@ module Bulkrax
         # paths that will actually exist under files/ after extraction.
         # The mode follows the upload, as in ImporterJob#unzip_imported_file:
         # a CSV extracted from the zip means :primary_csv, and a CSV uploaded
-        # beside it means :attachments_only. Returns nil only when no zip was
-        # uploaded.
-        def build_zip_plan(zip_file, csv_in_zip: false)
+        # beside it means :attachments_only, which reads the same file
+        # references as CsvParser#file_references. Returns nil only when no
+        # zip was uploaded.
+        def build_zip_plan(zip_file, csv_data, csv_in_zip: false)
           return nil if zip_file.nil?
 
           zip_path = zip_file.respond_to?(:path) ? zip_file.path : zip_file
+          mode = csv_in_zip ? :primary_csv : :attachments_only
+          file_references = csv_data.reject { |record| record[:deleting] }.flat_map { |record| Bulkrax::CsvRow::FileReference.referenced_paths(record) }
           Zip::File.open(zip_path) do |zf|
-            Bulkrax::ZipPlacementPlanner.plan(Bulkrax::CsvParser.real_zip_entries(zf), mode: csv_in_zip ? :primary_csv : :attachments_only)
+            Bulkrax::ZipPlacementPlanner.plan(Bulkrax::CsvParser.real_zip_entries(zf), mode: mode, file_references: file_references)
           end
         rescue Zip::Error, Errno::ENOENT => e
           raise Bulkrax::UnzipError, I18n.t('bulkrax.importer.guided_import.validation.zip_unreadable', error: e.message)
@@ -76,7 +79,7 @@ module Bulkrax
           append_missing_model_notice!(notices, headers, csv_data, model_headers: Bulkrax::FieldResolver.headers_for_field(mappings, 'model'))
           append_files_referenced_no_zip_notice!(notices, csv_data, zip_file)
 
-          zip_plan                       = build_zip_plan(zip_file, csv_in_zip: csv_in_zip)
+          zip_plan                       = build_zip_plan(zip_file, csv_data, csv_in_zip: csv_in_zip)
           row_errors                     = run_row_validators(csv_data, all_ids, source_id_key, mappings, field_metadata, find_record, notices,
                                                               mapping_manager: mapping_manager, zip_plan: zip_plan, find_existing_record: find_existing_record,
                                                               row_ids: row_ids || {})

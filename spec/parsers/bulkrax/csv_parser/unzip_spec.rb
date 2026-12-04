@@ -16,7 +16,8 @@ require 'rails_helper'
 # - `Bulkrax::CsvParser#unzip_attachments_only(zip_path)` (Case 2: separate
 #   attachments zip accompanying an uploaded CSV) extracts every entry to
 #   `importer_unzip_path/files/{path}`, stripping a single top-level wrapper
-#   directory if present. CSVs inside the zip are treated as ordinary
+#   directory if present, unless the CSV's file cells name paths inside it.
+#   CSVs inside the zip are treated as ordinary
 #   attachments since the primary CSV was uploaded separately.
 #
 # These specs use real zip files in tmpdirs — `importer_unzip_path` is
@@ -248,6 +249,23 @@ RSpec.describe Bulkrax::CsvParser do
 
           expect(File).to exist(File.join(unzip_dir, 'files', 'foo.jpg'))
           expect(File).to exist(File.join(unzip_dir, 'files', 'bar.pdf'))
+        end
+      end
+    end
+
+    context "zip holding one file set's folder that the CSV names: {fs1/a.jpg}" do
+      let(:csv_file) { Tempfile.new(['import', '.csv']) }
+
+      after { csv_file.close! }
+
+      it 'keeps the folder, so the referenced file is found' do
+        csv_file.write("model,source_identifier,title,file\nGenericWork,w1,A title,fs1/a.jpg\n")
+        csv_file.flush
+        with_zip('fs1/a.jpg' => 'jpg') do |zip_path|
+          importer.parser_fields.merge!('import_file_path' => csv_file.path, 'attachments_zip_path' => zip_path)
+          parser.unzip_attachments_only(zip_path)
+
+          expect(parser.file_paths).to eq([File.join(unzip_dir, 'files', 'fs1', 'a.jpg')])
         end
       end
     end

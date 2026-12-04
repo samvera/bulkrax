@@ -54,7 +54,6 @@ module Bulkrax
           .map(&:strip)
           .reject(&:blank?)
       end
-      private_class_method :referenced_paths
 
       def self.error_hash(record, row_index, path)
         {

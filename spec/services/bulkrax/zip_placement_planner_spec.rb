@@ -83,6 +83,66 @@ RSpec.describe Bulkrax::ZipPlacementPlanner do
       end
     end
 
+    context "zip holding one file set's folder {fs1/a.jpg}" do
+      let(:entries) { [entry('fs1/a.jpg')] }
+
+      it 'keeps the folder when the CSV names a path in it' do
+        plan = described_class.plan(entries, mode: :attachments_only, file_references: ['fs1/a.jpg'])
+        expect(plan.available_paths).to contain_exactly('fs1/a.jpg')
+      end
+
+      it 'strips it when the CSV names only bare files' do
+        plan = described_class.plan(entries, mode: :attachments_only, file_references: ['a.jpg'])
+        expect(plan.available_paths).to contain_exactly('a.jpg')
+      end
+    end
+
+    context 'zip whose single folder name has a space {my folder/a.jpg}' do
+      it 'keeps the folder when the CSV names it with the space underscored' do
+        plan = described_class.plan([entry('my folder/a.jpg')], mode: :attachments_only, file_references: ['my_folder/a.jpg'])
+        expect(plan.available_paths).to contain_exactly('my folder/a.jpg')
+      end
+    end
+
+    context 'zip whose single folder name is not ASCII, read as binary as rubyzip returns it {café/a.jpg}' do
+      let(:entries) { [entry('café/a.jpg'.b)] }
+
+      it 'keeps the folder when the CSV names a path in it' do
+        plan = described_class.plan(entries, mode: :attachments_only, file_references: ['café/a.jpg'])
+        expect(plan.available_paths).to contain_exactly('café/a.jpg'.b)
+      end
+
+      it 'strips it when the CSV names other files that are not ASCII' do
+        plan = described_class.plan(entries, mode: :attachments_only, file_references: ['résumé.pdf'])
+        expect(plan.available_paths).to contain_exactly('a.jpg')
+      end
+    end
+
+    context "zip of an export's files folder {files/fs1/a.jpg}" do
+      it 'strips files/ when the CSV names paths inside it' do
+        plan = described_class.plan([entry('files/fs1/a.jpg')], mode: :attachments_only, file_references: ['fs1/a.jpg'])
+        expect(plan.available_paths).to contain_exactly('fs1/a.jpg')
+      end
+    end
+
+    context 'zip whose wrapper holds a folder of the same name {scans/scans/a.jpg}' do
+      it 'strips the wrapper when the CSV names the inner folder' do
+        plan = described_class.plan([entry('scans/scans/a.jpg')], mode: :attachments_only, file_references: ['scans/a.jpg'])
+        expect(plan.available_paths).to contain_exactly('scans/a.jpg')
+      end
+
+      it 'strips it, as before, when as many references are found either way' do
+        entries = [entry('scans/x.jpg'), entry('scans/scans/y.jpg')]
+        plan = described_class.plan(entries, mode: :attachments_only, file_references: ['scans/x.jpg', 'scans/y.jpg'])
+        expect(plan.available_paths).to contain_exactly('x.jpg', 'scans/y.jpg')
+      end
+
+      it 'keeps it when the CSV names the full path' do
+        plan = described_class.plan([entry('scans/scans/a.jpg')], mode: :attachments_only, file_references: ['scans/scans/a.jpg'])
+        expect(plan.available_paths).to contain_exactly('scans/scans/a.jpg')
+      end
+    end
+
     context 'zip with mixed top-level entries (no wrapper to strip)' do
       let(:entries) { [entry('foo.jpg'), entry('subdir/bar.pdf')] }
 
