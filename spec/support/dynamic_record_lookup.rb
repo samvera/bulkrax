@@ -54,6 +54,12 @@ module Bulkrax
 
             expect(subject.find_record(source_identifier, importer_run_id)).to eq([entry, nil])
           end
+
+          it "returns the entry without a record when its row's id names no record" do
+            allow(factory).to receive(:find).and_raise(Bulkrax::ObjectFactoryInterface::ObjectNotFoundError)
+
+            expect(subject.find_record(source_identifier, importer_run_id)).to eq([entry, nil])
+          end
         end
 
         context "when it is another row's id, in a sheet whose ids only link its rows" do

@@ -37,11 +37,11 @@ module Bulkrax
       @row_ids[importer_id] ||= Importer.find(importer_id).parser_fields['row_ids'] || {}
     end
 
-    # An entry whose record is of another model failed to import, so it has
-    # no record to relate.
+    # An entry whose record is of another model, or whose row's id names no
+    # record, failed to import, so it has no record to relate.
     def entry_record(entry)
       entry.factory.find
-    rescue Bulkrax::ObjectFactoryInterface::ModelMismatchError
+    rescue Bulkrax::ObjectFactoryInterface::ModelMismatchError, Bulkrax::ObjectFactoryInterface::ObjectNotFoundError
       nil
     end
   end
