@@ -94,6 +94,50 @@ module Bulkrax
         end
       end
 
+      context 'when a newer run starts before the failure is recorded' do
+        let!(:run) { importer.current_run(skip_counts: true) }
+
+        def failed_runs
+          importer.statuses.where(status_message: 'Failed').map(&:runnable)
+        end
+
+        it "records an unzip failure against the job's own run" do
+          allow(importer_job).to receive(:unzip_imported_file) do
+            importer.importer_runs.create!
+            raise Bulkrax::UnzipError, 'The ZIP file could not be read'
+          end
+
+          importer_job.perform(importer.id)
+
+          expect(failed_runs).to eq([run])
+        end
+
+        it "records an unexpected failure against the job's own run" do
+          allow(importer_job).to receive(:unzip_imported_file) do
+            importer.importer_runs.create!
+            raise 'disk full'
+          end
+
+          expect { importer_job.perform(importer.id) }.to raise_error('disk full')
+          expect(failed_runs).to eq([run])
+        end
+      end
+
+      context 'when counting the entries fails after a newer run starts' do
+        it "records the failure against the run the job started" do
+          count_and_fail = lambda do
+            importer.importer_runs.create!
+            raise CSV::MalformedCSVError.new('Unclosed quoted field', 2)
+          end
+          allow(importer.parser).to receive(:works_total, &count_and_fail)
+          allow(importer.parser).to receive(:collections_total, &count_and_fail)
+
+          importer_job.perform(importer.id)
+
+          expect(importer.statuses.where(status_message: 'Failed').map(&:runnable)).to eq([importer.importer_runs.first])
+        end
+      end
+
       context 'when the zip cannot be interpreted (e.g. no CSV inside)' do
         let(:zip_tmp) { Tempfile.new(['import', '.zip']) }
         let(:importer) do

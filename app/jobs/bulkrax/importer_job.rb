@@ -14,9 +14,9 @@ module Bulkrax
       update_current_run_counters(importer)
       schedule(importer) if importer.schedulable?
     rescue ::CSV::MalformedCSVError, Bulkrax::UnzipError => e
-      importer.set_status_info(e)
+      importer.set_status_info(e, importer.started_run)
     rescue StandardError => e
-      importer&.set_status_info(e)
+      importer&.set_status_info(e, importer&.started_run)
       raise
     end
 

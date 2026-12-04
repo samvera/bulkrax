@@ -34,6 +34,49 @@ module Bulkrax
         importer.record_status
         expect(importer.reload.status).to eq('Complete')
       end
+
+      context 'when a newer run started before an earlier run finished' do
+        let!(:newer_run) { importer.importer_runs.create! }
+
+        def record_status_for(importer_run)
+          Importer.find(importer.id).tap { |i| i.current_run = importer_run }.record_status
+        end
+
+        def statuses_of(importer_run)
+          importer.statuses.where(runnable: importer_run).pluck(:status_message)
+        end
+
+        it 'leaves the status to the newer run, on the importer page and in the importers list' do
+          run.update!(failed_records: 1)
+
+          expect { record_status_for(run) }.not_to change { Importer.find(importer.id).status_message }
+          expect(importer.statuses).to be_empty
+          expect(Importer.find(importer.id).status).to eq('Pending')
+        end
+
+        it "keeps the newer run's parse failure when an earlier run's parse failure is recorded after it" do
+          importer.set_status_info(StandardError.new('newer run unreadable'), newer_run)
+          importer.set_status_info(StandardError.new('earlier run unreadable'), run)
+
+          record_status_for(newer_run)
+
+          expect(statuses_of(newer_run)).to eq(['Failed'])
+          expect(Importer.find(importer.id)).to have_attributes(status: 'Failed', last_error: include(error_message: 'newer run unreadable'))
+        end
+
+        it "keeps the importers list on the newer run's status when an earlier run's failure is recorded after it" do
+          record_status_for(newer_run)
+          importer.set_status_info(StandardError.new('earlier run unreadable'), run)
+
+          expect(Importer.find(importer.id)).to have_attributes(status_message: 'Complete', error_class: nil, status: 'Complete')
+        end
+
+        it "records the newer run's status when it finishes" do
+          record_status_for(newer_run)
+          expect(statuses_of(newer_run)).to eq(['Complete'])
+          expect(Importer.find(importer.id).status).to eq('Complete')
+        end
+      end
     end
 
     describe '#clear_deleted_identifiers_unless_importing' do
@@ -165,6 +208,35 @@ module Bulkrax
           importer.import_objects(%w[collection work])
 
           expect(status_at_release).to eq('Failed')
+        end
+
+        context 'when a newer run has started' do
+          let!(:run) { importer.current_run(skip_counts: true) }
+          let!(:newer_run) { importer.importer_runs.create! }
+
+          def expect_failure_on_own_run
+            expect(newer_run.id).to be > run.id
+            importer.import_objects(%w[collection work])
+
+            expect(importer.statuses.where(runnable: run).pluck(:status_message)).to eq(['Failed'])
+            expect(importer.statuses.where(runnable: newer_run)).to be_empty
+          end
+
+          it 'records a failure reading the sheet against its own run' do
+            expect_failure_on_own_run
+          end
+
+          it 'records a failure queuing a row against its own run' do
+            allow(importer.parser).to receive(:works).and_return([{ source_identifier: 'work_1' }])
+            allow(importer.parser).to receive(:prepare_entry).and_raise(RuntimeError, 'unsaveable entry')
+            expect_failure_on_own_run
+          end
+
+          it 'records a failure rebuilding existing entries against its own run' do
+            allow(importer).to receive(:existing_entries?).and_return(true)
+            allow(importer.parser).to receive(:rebuild_entries).and_raise(RuntimeError, 'unreadable row')
+            expect_failure_on_own_run
+          end
         end
 
         context 'after some jobs were already enqueued' do
