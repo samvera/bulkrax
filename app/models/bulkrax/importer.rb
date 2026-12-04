@@ -49,17 +49,29 @@ module Bulkrax
     def record_status
       importer_run = ImporterRun.find(current_run.id) # make sure fresh
       return if importer_run.enqueued_records.positive? # still processing
-      return if importer_run.importer.failed? # a parse failure outranks the records that finished
+      # A run finishing after a newer one started leaves the status to the newer run. The status is still recorded
+      # against its own run, in case a newer run starts before it is written.
+      return unless importer_run.id == importer_runs.maximum(:id)
+      return if parse_failed?(importer_run) # a parse failure outranks the records that finished
       if importer_run.failed_records.positive? || failed_relationships?(importer_run)
         if importer_run.invalid_records.present?
           e = Bulkrax::ImportFailed.new('Failed with Invalid Records', importer_run.invalid_records.split("\n"))
-          importer_run.importer.set_status_info(e)
+          importer_run.importer.set_status_info(e, importer_run)
         else
-          importer_run.importer.set_status_info('Complete (with failures)')
+          importer_run.importer.set_status_info('Complete (with failures)', importer_run)
         end
       else
-        importer_run.importer.set_status_info('Complete')
+        importer_run.importer.set_status_info('Complete', importer_run)
       end
+    end
+
+    # An earlier run's parse failure can be recorded after the newest run's statuses, so read the newest run's own
+    def current_status
+      last_status_of(last_run)
+    end
+
+    def parse_failed?(importer_run)
+      last_status_of(importer_run)&.status_message == 'Failed'
     end
 
     # A relationship that links is deleted, so any row no longer Pending failed.
@@ -131,6 +143,12 @@ module Bulkrax
       }
       @current_run.update!(entry_counts)
 
+      @current_run
+    end
+
+    # The run #current_run started, without starting one: #current_run saves the run before counting the
+    # entries, so it is set even when counting fails
+    def started_run
       @current_run
     end
 
@@ -262,13 +280,13 @@ module Bulkrax
         mark_unseen_as_skipped
       rescue StandardError => e
         # Recorded while the hold is still in place, so no finishing job can mark the run complete first.
-        set_status_info(e)
+        set_status_info(e, current_run)
       ensure
         ImporterRun.decrement_enqueued_records(current_run.id)
       end
       record_status
     rescue StandardError => e
-      set_status_info(e)
+      set_status_info(e, @current_run)
     end
 
     # After an import any entries we did not touch are skipped.
@@ -325,6 +343,10 @@ module Bulkrax
     end
 
     private
+
+    def last_status_of(importer_run)
+      statuses.where(runnable: importer_run).order(:id).last
+    end
 
     # Adding this here since we can update the importer without running the importer.
     # When we simply save the importer (as in just updating the importer from the options),

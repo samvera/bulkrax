@@ -9,7 +9,9 @@ namespace :bulkrax do
                                    progress_mark: ' ',
                                    remainder_mark: "\u{FF65}")
     Bulkrax::Status.latest_by_statusable.includes(:statusable).find_each do |status|
-      status.statusable.update(status_message: status.status_message, error_class: status.error_class)
+      # An importer shows its newest run's status, as Status#copy_to_statusable? copies it
+      shown = status.statusable.is_a?(Bulkrax::Importer) ? status.statusable.current_status : status
+      status.statusable.update(status_message: shown&.status_message || 'Pending', error_class: shown&.error_class)
       @progress.increment
     end
   end
