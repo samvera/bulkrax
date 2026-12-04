@@ -289,7 +289,7 @@ Assembles the full list of valid CSV columns for a set of models. Combines core 
 Decides where each zip entry lands under the import's unzip directory, without extracting anything. Import's unzip code and validation use the same plan, so validation checks the same paths import will look for.
 
 - `:primary_csv` (a zip uploaded on its own): the shallowest CSV is the metadata file, and every other entry goes under `files/`, relative to that CSV's folder.
-- `:attachments_only` (a zip uploaded beside a CSV): every entry goes under `files/`, and a single top-level wrapper folder is stripped.
+- `:attachments_only` (a zip uploaded beside a CSV): every entry goes under `files/`, and a single top-level wrapper folder is stripped, unless the CSV's file cells name paths inside it (a zip of one file set's folder from an export, `fs1/a.jpg`, keeps `fs1`).
 
 In either mode, the plan raises `Bulkrax::UnzipError` when two top-level names under `files/` differ only by spaces versus underscores, such as `x y.jpg` and `x_y.jpg`, because extraction would rename one onto the other. Validation shows the error, and import stops before extracting anything.
 
