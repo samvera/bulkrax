@@ -69,8 +69,17 @@ module Bulkrax
     end
 
     def find_parent_record(parent_identifier)
-      _, @parent_record = find_record(parent_identifier, importer_run_id)
-      raise MissingParentError, %(Unable to find a record with the identifier "#{parent_identifier}") unless parent_record
+      parent_entry, @parent_record = find_record(parent_identifier, importer_run_id)
+      return if parent_record
+      raise InvalidParentError, %(The parent work "#{parent_identifier}" failed to import) if failed_in_this_import?(parent_entry)
+      raise MissingParentError, %(Unable to find a record with the identifier "#{parent_identifier}")
+    end
+
+    # Reads the entry's newest status from any run, so a file set rerun on its own still sees a parent that failed
+    # in an earlier run
+    def failed_in_this_import?(parent_entry)
+      parent_entry&.importerexporter_id == ImporterRun.find(importer_run_id).importer_id &&
+        parent_entry.status_message == 'Failed'
     end
 
     def handle_retry(entry, importer_run_id, e)

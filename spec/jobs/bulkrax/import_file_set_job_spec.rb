@@ -173,6 +173,89 @@ module Bulkrax
           end
         end
 
+        context "when the parent work's entry has no record" do
+          let(:parent_importer) { importer }
+          let(:parent_entry) { create(:bulkrax_csv_entry_work, identifier: 'work_1', importerexporter: parent_importer) }
+
+          before do
+            allow(import_file_set_job).to receive(:find_record).and_return([parent_entry, nil])
+          end
+
+          shared_examples 'a file set that fails at once' do
+            it 'fails the entry with the reason, without retrying' do
+              expect(described_class).not_to receive(:set)
+
+              expect { import_file_set_job.perform(entry.id, importer_run.id) }.not_to change(entry, :import_attempts)
+              expect(entry.reload.statuses.last)
+                .to have_attributes(status_message: 'Failed', error_message: 'The parent work "work_1" failed to import')
+            end
+
+            it 'counts the record as finished and failed' do
+              import_file_set_job.perform(entry.id, importer_run.id)
+
+              expect(importer_run.reload)
+                .to have_attributes(enqueued_records: 0, failed_records: 1, failed_file_sets: 1)
+            end
+          end
+
+          shared_examples 'a file set that waits for its parent' do
+            it 'retries' do
+              expect { import_file_set_job.perform(entry.id, importer_run.id) }.to change(entry, :import_attempts).by(1)
+              expect(entry.reload.statuses).to be_empty
+            end
+          end
+
+          context 'when the entry failed in this import' do
+            before { parent_entry.set_status_info(StandardError.new('boom'), importer_run) }
+
+            it_behaves_like 'a file set that fails at once'
+          end
+
+          context 'when the entry failed in an earlier run of this import' do
+            before do
+              parent_entry.set_status_info(StandardError.new('boom'), create(:bulkrax_importer_run, importer: importer))
+              importer_run
+            end
+
+            it_behaves_like 'a file set that fails at once'
+          end
+
+          context 'when the entry is still pending' do
+            before { parent_entry.set_status_info('Pending', importer_run) }
+
+            it_behaves_like 'a file set that waits for its parent'
+          end
+
+          context 'when the entry was skipped' do
+            before { parent_entry.set_status_info('Skipped', importer_run) }
+
+            it_behaves_like 'a file set that waits for its parent'
+          end
+
+          context "when the entry failed because its row's id names no record" do
+            let(:parent_factory) { instance_double(ObjectFactory) }
+
+            before do
+              allow(import_file_set_job).to receive(:find_record).and_call_original
+              allow(Entry).to receive(:find_by).and_call_original
+              allow(Entry).to receive(:find_by).with(hash_including(identifier: 'work_1', importerexporter_id: importer.id)).and_return(parent_entry)
+              allow(parent_entry).to receive(:factory).and_return(parent_factory)
+              allow(parent_factory).to receive(:find).and_raise(ObjectFactoryInterface::ObjectNotFoundError)
+              parent_entry.set_status_info(StandardError.new('boom'), importer_run)
+            end
+
+            it_behaves_like 'a file set that fails at once'
+          end
+
+          context 'when the failed entry belongs to another importer' do
+            let(:parent_importer) { create(:bulkrax_importer_csv) }
+
+            before { parent_entry.set_status_info(StandardError.new('boom'), parent_importer.current_run(skip_counts: true)) }
+
+            it_behaves_like 'a file set that waits for its parent'
+          end
+        end
+
         context 'when the parent identifier does not reference a work' do
           before do
             allow(import_file_set_job).to receive(:find_record).and_return([nil, non_work])
