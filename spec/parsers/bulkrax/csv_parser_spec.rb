@@ -1040,6 +1040,24 @@ module Bulkrax
         allow(subject).to receive(:records).and_return([{ source_identifier: 'w1', title: '', delete: 'true' }, { source_identifier: 'w2', title: '' }])
         expect(subject.valid_import?).to be false
       end
+
+      it 'records a failure against its own run when a newer run has started' do
+        run = importer.current_run
+        importer.importer_runs.create!
+        allow(subject).to receive(:records).and_return([{ source_identifier: 'w2', title: '' }])
+
+        subject.valid_import?
+
+        expect(importer.statuses.map(&:runnable)).to eq([run])
+      end
+
+      it 'records a failure without starting a run when none was started' do
+        parser = described_class.new(Bulkrax::Importer.find(importer.id))
+        allow(parser).to receive(:records).and_raise(CSV::MalformedCSVError.new('Unclosed quoted field', 2))
+
+        expect { parser.valid_import? }.not_to change(Bulkrax::ImporterRun, :count)
+        expect(importer.statuses.last).to have_attributes(status_message: 'Failed', runnable: importer.importer_runs.last)
+      end
     end
 
     describe '#file_paths' do
