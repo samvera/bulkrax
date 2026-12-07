@@ -595,7 +595,7 @@ module Bulkrax
     private
 
     def file_for_import
-      only_updates ? parser_fields['partial_import_file_path'] : import_file_path
+      importer.corrected_entries ? parser_fields['partial_import_file_path'] : import_file_path
     end
 
     def first_record_keys

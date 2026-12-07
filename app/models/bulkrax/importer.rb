@@ -26,7 +26,7 @@ module Bulkrax
     after_save :set_last_imported_at_from_importer_run
     after_save :set_next_import_at_from_importer_run
 
-    attr_accessor :only_updates, :file_style, :file
+    attr_accessor :only_updates, :corrected_entries, :file_style, :file
     attr_writer :current_run
 
     def self.safe_uri_filename(uri)
