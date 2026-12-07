@@ -4,13 +4,16 @@ module Bulkrax
   class ImporterJob < ApplicationJob
     queue_as Bulkrax.config.ingest_queue_name
 
-    def perform(importer_id, only_updates_since_last_import = false)
+    def perform(importer_id, only_updates_since_last_import = false, corrected_entries: false)
       importer = Importer.find(importer_id)
-      return schedule(importer, Time.zone.now + 3.minutes, 'Rescheduling: cloud files are not ready yet') unless all_files_completed?(importer)
+      return schedule(importer, Time.zone.now + 3.minutes, 'Rescheduling: cloud files are not ready yet', corrected_entries: corrected_entries) unless all_files_completed?(importer)
 
+      # Set before #current_run, which reads the CSV to count the run's entries
+      importer.only_updates = only_updates_since_last_import || false
+      importer.corrected_entries = corrected_entries
       importer.current_run
       unzip_imported_file(importer.parser)
-      import(importer, only_updates_since_last_import)
+      import(importer)
       update_current_run_counters(importer)
       schedule(importer) if importer.schedulable?
     rescue ::CSV::MalformedCSVError, Bulkrax::UnzipError => e
@@ -22,8 +25,7 @@ module Bulkrax
 
     private
 
-    def import(importer, only_updates_since_last_import)
-      importer.only_updates = only_updates_since_last_import || false
+    def import(importer)
       return unless importer.valid_import?
 
       importer.import_objects
@@ -85,9 +87,9 @@ module Bulkrax
       importer.current_run.save!
     end
 
-    def schedule(importer, wait_until = importer.next_import_at, message = nil)
+    def schedule(importer, wait_until = importer.next_import_at, message = nil, corrected_entries: false)
       Rails.logger.info message if message
-      ImporterJob.set(wait_until: wait_until).perform_later(importer.id, true)
+      ImporterJob.set(wait_until: wait_until).perform_later(importer.id, true, corrected_entries: corrected_entries)
     end
 
     # checks the file sizes of the download files to match the original files

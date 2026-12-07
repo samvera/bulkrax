@@ -31,9 +31,9 @@ module Bulkrax
         expect(subject.import_fields).to match_array(expected)
       end
 
-      context 'when importing only updates' do
+      context 'when importing corrected entries' do
         before do
-          importer.only_updates = true
+          importer.corrected_entries = true
           importer.parser_fields['partial_import_file_path'] = 'spec/fixtures/csv/collections.csv'
         end
 
@@ -87,7 +87,7 @@ module Bulkrax
           corrected.write("source_identifier,id,title,model\nwork3,rec-3,Corrected,GenericWork\n")
           corrected.close
           importer.parser_fields.merge!('create_new_records' => '1', 'row_ids' => { 'rec-2' => 'work2' }, 'partial_import_file_path' => corrected.path)
-          importer.only_updates = true
+          importer.corrected_entries = true
           subject.record_row_ids
           expect(importer.reload.parser_fields['row_ids']).to eq('rec-2' => 'work2', 'rec-3' => 'work3')
         end
@@ -118,7 +118,7 @@ module Bulkrax
           corrected.write("source_identifier,id,title,model\nrec-2,rec-7,Now a source identifier,GenericWork\n")
           corrected.close
           importer.parser_fields.merge!('create_new_records' => '1', 'row_ids' => { 'rec-2' => 'work2', 'rec-5' => 'work5' }, 'partial_import_file_path' => corrected.path)
-          importer.only_updates = true
+          importer.corrected_entries = true
           subject.record_row_ids
           expect(importer.reload.parser_fields['row_ids']).to eq('rec-5' => 'work5', 'rec-7' => 'rec-2')
         end

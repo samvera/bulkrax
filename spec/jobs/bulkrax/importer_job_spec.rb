@@ -330,8 +330,15 @@ module Bulkrax
       it 'reschedules instead of failing while a file is still downloading' do
         expect(importer).not_to receive(:import_objects)
         expect(described_class).to receive(:set).and_return(described_class)
-        expect(described_class).to receive(:perform_later).with(importer.id, true)
+        expect(described_class).to receive(:perform_later).with(importer.id, true, corrected_entries: false)
         expect { importer_job.perform(importer.id) }.not_to raise_error
+      end
+
+      it 'reschedules a corrections run as a corrections run' do
+        expect(importer).not_to receive(:import_objects)
+        expect(described_class).to receive(:set).and_return(described_class)
+        expect(described_class).to receive(:perform_later).with(importer.id, true, corrected_entries: true)
+        importer_job.perform(importer.id, corrected_entries: true)
       end
 
       it 'imports once every file has downloaded' do
@@ -340,6 +347,64 @@ module Bulkrax
         allow(parser.collections).to receive(:count).and_return(collections_count)
         expect(importer).to receive(:import_objects)
         importer_job.perform(importer.id)
+      end
+    end
+
+    describe 'reading the CSV of an importer with a corrected entries file' do
+      let(:dir) { Dir.mktmpdir }
+      let(:full_csv) { File.join(dir, 'full.csv').tap { |path| File.write(path, "source_identifier,model,title\nw1,Work,One\nw2,Work,Two\n") } }
+      let(:corrected_csv) { File.join(dir, 'full_corrected_entries.csv').tap { |path| File.write(path, "source_identifier,model,title\nw2,Work,Two corrected\n") } }
+      let(:csv_importer) do
+        created = FactoryBot.create(:bulkrax_importer_csv, limit: nil, parser_fields: { 'import_file_path' => full_csv, 'partial_import_file_path' => corrected_csv })
+        Importer.find_by(id: created.id)
+      end
+
+      before do
+        allow(Importer).to receive(:find).with(csv_importer.id).and_return(csv_importer)
+        allow(csv_importer).to receive(:import_objects)
+      end
+
+      after { FileUtils.remove_entry(dir) }
+
+      it 'reads only the corrected entries on a corrections run' do
+        described_class.new.perform(csv_importer.id, corrected_entries: true)
+
+        expect(csv_importer.parser.records.map { |record| record[:source_identifier] }).to eq(['w2'])
+        expect(csv_importer.parser_fields['total']).to eq(1)
+        expect(csv_importer.current_run.total_work_entries).to eq(1)
+      end
+
+      it 'reads the whole CSV on a scheduled run' do
+        described_class.new.perform(csv_importer.id, true)
+
+        expect(csv_importer.parser.records.map { |record| record[:source_identifier] }).to eq(%w[w1 w2])
+        expect(csv_importer.parser_fields['total']).to eq(2)
+      end
+
+      context 'with a separate attachments zip' do
+        let(:full_csv) { File.join(dir, 'full.csv').tap { |path| File.write(path, "source_identifier,model,title,file\nw1,Work,One,fs1/a.jpg\nw2,Work,Two,fs1/b.jpg\n") } }
+        let(:corrected_csv) { File.join(dir, 'full_corrected_entries.csv').tap { |path| File.write(path, "source_identifier,model,title,file\nw2,Work,Two corrected,fs1/b.jpg\n") } }
+        let(:attachments_zip) do
+          File.join(dir, 'files.zip').tap do |path|
+            Zip::OutputStream.open(path) do |zip|
+              zip.put_next_entry('fs1/a.jpg')
+              zip.write('a')
+              zip.put_next_entry('fs1/b.jpg')
+              zip.write('b')
+            end
+          end
+        end
+        let(:csv_importer) do
+          created = FactoryBot.create(:bulkrax_importer_csv, limit: nil, parser_fields: { 'import_file_path' => full_csv, 'attachments_zip_path' => attachments_zip, 'partial_import_file_path' => corrected_csv })
+          Importer.find_by(id: created.id)
+        end
+
+        it 'reads only the corrected entries on a corrections run' do
+          described_class.new.perform(csv_importer.id, corrected_entries: true)
+
+          expect(csv_importer.parser.records.map { |record| record[:source_identifier] }).to eq(['w2'])
+          expect(csv_importer.parser_fields['total']).to eq(1)
+        end
       end
     end
 
@@ -355,6 +420,13 @@ module Bulkrax
         expect(importer).to receive(:import_objects)
         expect(described_class).to receive(:set).with(wait_until: 1).and_return(described_class)
         importer_job.perform(importer.id)
+      end
+
+      it 'schedules the next run to read the whole import, not the corrected entries' do
+        expect(importer).to receive(:import_objects)
+        expect(described_class).to receive(:set).with(wait_until: 1).and_return(described_class)
+        expect(described_class).to receive(:perform_later).with(importer.id, true, corrected_entries: false)
+        importer_job.perform(importer.id, corrected_entries: true)
       end
     end
   end
