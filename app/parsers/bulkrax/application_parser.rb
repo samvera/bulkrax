@@ -11,7 +11,7 @@ module Bulkrax
     delegate :only_updates, :limit, :current_run, :errors, :mapping,
              :seen, :increment_counters, :parser_fields, :user, :keys_without_numbers,
              :key_without_numbers, :status, :set_status_info, :status_info, :status_at,
-             :exporter_export_path, :exporter_export_zip_path, :importer_unzip_path, :validate_only,
+             :exporter_export_path, :exporter_export_zip_path, :importer_unzip_path, :unzipped_path, :validate_only,
              :zip?, :file?, :remove_and_rerun, :zip_file?,
              to: :importerexporter
 
@@ -156,6 +156,11 @@ module Bulkrax
       @visibility ||= self.parser_fields['visibility'] || 'open'
     end
 
+    # The sheet's data comes from another source, so its ids only link its rows and records get new ids
+    def create_new_records?
+      ApplicationParser.flag_set?(parser_fields['create_new_records'])
+    end
+
     def create_collections
       create_objects(['collection'])
     end
@@ -258,12 +263,18 @@ module Bulkrax
 
     def record_deleted?(record)
       return false unless record.key?(:delete)
-      ActiveModel::Type::Boolean.new.cast(record[:delete])
+      self.class.flag_set?(record[:delete])
     end
 
     def record_remove_and_rerun?(record)
       return false unless record.key?(:remove_and_rerun)
-      ActiveModel::Type::Boolean.new.cast(record[:remove_and_rerun])
+      self.class.flag_set?(record[:remove_and_rerun])
+    end
+
+    # Whether a row's flag cell, such as `delete`, is on. Guided validation
+    # reads delete rows with the same rule.
+    def self.flag_set?(value)
+      Bulkrax::TrueFalse.cast(value) || false
     end
 
     def create_entry_and_job(current_record, type, identifier = nil)
@@ -537,7 +548,7 @@ module Bulkrax
         FileUtils.rm_rf("#{exporter_export_zip_path}/#{zip_path}")
 
         Zip::File.open(File.join("#{exporter_export_zip_path}/#{zip_path}"), create: true) do |zip_file|
-          Dir["#{folder}/**/**"].each do |file|
+          Dir.glob("#{folder}/**/*", File::FNM_DOTMATCH).reject { |file| %w[. ..].include?(File.basename(file)) }.each do |file|
             zip_file.add(file.sub("#{folder}/", ''), file)
           end
         end

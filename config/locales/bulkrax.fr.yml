@@ -91,6 +91,10 @@ fr:
           public: Publique
       browse_everything:
         add_cloud_files: Ajouter des fichiers cloud
+      create_new_records:
+        heading: "Données provenant d'une autre source"
+        hint: "Lors de l'importation de données provenant d'une autre source (comme l'export d'un autre site), cochez la case pour que les identifiants ne soient pas recherchés comme des enregistrements existants. Les nouvelles lignes deviennent de nouveaux enregistrements et les lignes déjà importées sont mises à jour. Les identifiants servent uniquement à relier les lignes à leurs parents ou à leurs enfants."
+        label: "Importer des données d'une source externe"
       csv:
         add_csv_to_import: 'Ajouter un fichier CSV ou ZIP à importer :'
         add_files_hint: Choisissez les fichiers à télécharger. Les noms de fichiers doivent être uniques et figurer dans une colonne nommée « file » du fichier CSV joint.
@@ -155,13 +159,28 @@ fr:
           override_rights_statement: Si cette option est cochée, utiliser systématiquement la déclaration de droits sélectionnée. Sinon, utiliser la valeur de dc:rights de l'enregistrement et uniquement si dc:rights est vide.
           thumbnail_url_html: |
             <p>
-              L'URL de la miniature permet la création de modèles et la substitution de base pour toute information identifiée dans l'URL. Par exemple :
+              L'URL de la miniature est utilisée telle qu'elle est saisie, ou elle peut nommer des champs
+              de chaque enregistrement moissonné. Les noms sont les noms des éléments du flux :
+              <code>{field:NAME}</code> lit les métadonnées de l'enregistrement et
+              <code>{header:NAME}</code> lit l'en-tête OAI. Par exemple :
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{field:dc:identifier}?size=L
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= record.header.identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{header:identifier | split(":", -1)}?size=L
+            </p>
+            <p>
+              Un nom ne peut apparaître que dans un segment de chemin ou dans la valeur d'un paramètre de
+              requête ; le schéma, l'hôte et le port doivent être littéraux, et chaque valeur est encodée
+              pour l'URL automatiquement. Qu'elle nomme un champ ou non, la valeur saisie doit être une
+              URL http ou https. Pour n'utiliser qu'une partie d'une valeur, ajoutez <code>|</code> et une
+              transformation : <code>{header:identifier | split(":", -1)}</code> correspond à la dernière
+              partie de l'identifiant séparée par deux-points. Les enregistrements dépourvus du champ
+              nommé sont importés sans miniature. Les modèles ERB tels que
+              &lt;&#37;= identifier.split(':').last &#37;&gt; ne sont plus pris en charge et sont rejetés ;
+              un importateur qui en conserve un fera échouer ses entrées jusqu'à la modification du
+              paramètre.
             </p>
         labels:
           set: Ensemble (source)
@@ -217,6 +236,7 @@ fr:
           remove_file: Supprimer le fichier
           render_error: La validation a été effectuée, mais les résultats n'ont pas pu être affichés. Veuillez réessayer.
           review_admin_set: 'Ensemble d''administrateur :'
+          review_deletions: "Enregistrements à supprimer : %{count}"
           review_first_n_records: premiers %{count} enregistrements
           review_limit: 'Limite:'
           review_name: 'Nom:'
@@ -225,6 +245,8 @@ fr:
           review_total: "%{total} au total — %{collections} collections, %{works} œuvres, %{file_sets} ensembles de fichiers"
           review_visibility: 'Visibilité:'
           server_error: Erreur serveur lors de la validation. Veuillez réessayer ou contacter l'assistance.
+          deleting_record_badge: "supprimer"
+          deleting_record_title: "Cette ligne supprime l'enregistrement existant"
           existing_record_badge: existant
           existing_record_title: Cet enregistrement existe déjà dans le dépôt et sera lié lors de l'importation.
           shared_badge: commun
@@ -347,6 +369,17 @@ fr:
               suggestion: "Veuillez vérifier le vocabulaire contrôlé pour les termes valides."
           critical_errors: Les erreurs critiques doivent être corrigées avant l'importation.
           did_you_mean: Vouliez-vous dire « %{suggestion} » ?
+          deleted_record_reference_validator:
+            errors:
+              message: "« %{value} » est supprimé par cette importation ; cette ligne ne peut donc pas y être liée."
+              suggestion: "Retirez « %{value} » de la valeur de %{field} de cette ligne, ou conservez cet enregistrement."
+          delete_record_validator:
+            errors:
+              message: "Aucun enregistrement existant ne correspond à « %{value} » ; cette ligne n'a donc rien à supprimer."
+              suggestion: "Corrigez la valeur de %{field} ou retirez la valeur de suppression de cette ligne."
+            warnings:
+              message: "« %{value} » correspond à un enregistrement existant ; cette ligne le supprimera donc."
+              suggestion: "Si vous ne souhaitiez pas supprimer cet enregistrement, retirez la valeur de suppression de cette ligne."
           duplicate_identifier_validator:
             errors:
               message: "%{field} en double « %{value} » — apparaît également à la ligne %{original_row}."
@@ -411,6 +444,45 @@ fr:
             message_column_empty: "Aucun modèle fourni — toutes les lignes seront importées en tant que '%{default_work_type}'."
             suggestion_column_empty: "Ajoutez des valeurs de modèle à la colonne 'model' de votre CSV si vous souhaitez utiliser un type de travail différent pour certaines lignes."
             suggestion_column_missing: "Ajoutez une colonne 'model' à votre CSV si vous souhaitez utiliser un type de travail différent pour certaines lignes."
+          file_set_files_validator:
+            errors:
+              more_than_one_file:
+                message: "Cette ligne d'ensemble de fichiers indique %{value} fichiers ; une ligne d'ensemble de fichiers n'en accepte qu'un."
+                suggestion: "Indiquez un fichier par ligne d'ensemble de fichiers, ou indiquez plusieurs fichiers sur une ligne d'œuvre, qui crée un ensemble de fichiers pour chacun."
+          true_false_validator:
+            errors:
+              message: "« %{value} » dans %{field} n'est ni vrai ni faux."
+              suggestion: "Utilisez true ou false, yes ou no, ou 1 ou 0. Une cellule vide signifie false."
+          visibility_validator:
+            errors:
+              unknown_visibility:
+                message: "La visibilité « %{value} » n'est ni open, ni authenticated, ni restricted, ni embargo, ni lease."
+                suggestion: "Utilisez l'une de ces valeurs ou laissez la cellule vide pour utiliser la visibilité par défaut."
+              unknown_collection_visibility:
+                message: "La visibilité « %{value} » n'est ni open, ni authenticated, ni restricted, les seules visibilités qu'accepte une collection."
+                suggestion: "Utilisez l'une de ces valeurs ou laissez la cellule vide pour utiliser la visibilité de l'importateur."
+              unknown_visibility_during_embargo:
+                message: "La visibilité pendant l'embargo est « %{value} », et non open, authenticated ou restricted."
+                suggestion: "Définissez visibility_during_embargo sur la visibilité de l'élément jusqu'à la fin de l'embargo."
+              past_embargo_date:
+                message: "La date de levée de l'embargo %{value} n'est pas postérieure à aujourd'hui."
+                suggestion: "Utilisez une date de levée postérieure à aujourd'hui, ou une visibilité sans embargo."
+              invalid_embargo_date:
+                message: "La date de levée de l'embargo %{value} n'est pas une date."
+                suggestion: "Écrivez la date au format YYYY-MM-DD."
+              unknown_visibility_during_lease:
+                message: "La visibilité pendant le bail est « %{value} », et non open, authenticated ou restricted."
+                suggestion: "Définissez visibility_during_lease sur la visibilité de l'élément jusqu'à la fin du bail."
+              past_lease_date:
+                message: "La date d'expiration du bail %{value} n'est pas postérieure à aujourd'hui."
+                suggestion: "Utilisez une date d'expiration postérieure à aujourd'hui, ou une visibilité sans bail."
+              invalid_lease_date:
+                message: "La date d'expiration du bail %{value} n'est pas une date."
+                suggestion: "Écrivez la date au format YYYY-MM-DD."
+          remove_and_rerun_validator:
+            warnings:
+              message: "« %{value} » correspond à un enregistrement existant ; cette ligne le supprimera donc puis l'importera de nouveau."
+              suggestion: "Si vous vouliez mettre à jour l'enregistrement directement, retirez la valeur de remove_and_rerun de cette ligne."
           required_field_validator:
             errors:
               message: "Le champ « %{field} » est obligatoire mais il est vide pour cette ligne."

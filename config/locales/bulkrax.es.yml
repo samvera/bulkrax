@@ -91,6 +91,10 @@ es:
           public: Público
       browse_everything:
         add_cloud_files: Agregar archivos en la nube
+      create_new_records:
+        heading: "Datos de otra fuente"
+        hint: "Al importar datos de otra fuente (como la exportación de otro sitio), marque la casilla para que los identificadores no se busquen como registros existentes. Las filas nuevas se convierten en registros nuevos y las filas importadas anteriormente se actualizan. Los identificadores solo se usan para vincular las filas con sus elementos primarios o secundarios."
+        label: "Importar datos de una fuente externa"
       csv:
         add_csv_to_import: 'Agregar archivo CSV o ZIP para importar:'
         add_files_hint: Seleccione los archivos que desea cargar. Los nombres de archivo deben ser únicos y deben estar referenciados en la columna "archivo" del archivo CSV adjunto.
@@ -155,13 +159,26 @@ es:
           override_rights_statement: Si está marcada, usar siempre la declaración de derechos seleccionada. Si no está marcada, usar dc:rights del registro y usar solo el valor proporcionado si dc:rights está en blanco.
           thumbnail_url_html: |
             <p>
-              La URL en miniatura permite la creación de plantillas básicas y la sustitución de cualquier información identificada en la URL. Por ejemplo:
+              La URL en miniatura se usa tal como se escribe, o puede nombrar campos de cada registro
+              recolectado. Los nombres son los nombres de los elementos del feed: <code>{field:NAME}</code>
+              lee los metadatos del registro y <code>{header:NAME}</code> lee la cabecera OAI. Por ejemplo:
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= identificador.split(':').last %>&tamaño=L
+              https://images.example.org/thumb/{field:dc:identifier}?size=L
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= registro.encabezado.identificador.split(':').último %>&tamaño=L
+              https://images.example.org/thumb/{header:identifier | split(":", -1)}?size=L
+            </p>
+            <p>
+              Un nombre solo puede aparecer en un segmento de la ruta o en el valor de un parámetro de
+              consulta; el esquema, el host y el puerto deben ser literales, y cada valor se codifica
+              para la URL automáticamente. Nombre o no un campo, el valor configurado debe ser una URL
+              http o https. Para usar solo parte de un valor, añada <code>|</code> y una transformación:
+              <code>{header:identifier | split(":", -1)}</code> es la última parte del identificador
+              separada por dos puntos. Los registros que no tienen el campo nombrado se importan sin
+              miniatura. ERB como &lt;&#37;= identifier.split(':').last &#37;&gt; ya no es compatible y
+              se rechaza; un importador que todavía lo tenga hará fallar sus entradas hasta que se
+              cambie la configuración.
             </p>
         labels:
           set: Conjunto (fuente)
@@ -217,6 +234,7 @@ es:
           remove_file: Eliminar archivo
           render_error: Validación completada, pero no se pudieron mostrar los resultados. Inténtalo de nuevo.
           review_admin_set: 'Conjunto de administración:'
+          review_deletions: "Registros que se eliminarán: %{count}"
           review_first_n_records: primeros %{count} registros
           review_limit: 'Límite:'
           review_name: 'Nombre:'
@@ -225,6 +243,8 @@ es:
           review_total: "%{total} en total: %{collections} colecciones, %{works} obras, %{file_sets} conjuntos de archivos"
           review_visibility: 'Visibilidad:'
           server_error: Error del servidor durante la validación. Inténtalo de nuevo o contacta con el soporte técnico.
+          deleting_record_badge: "eliminar"
+          deleting_record_title: "Esta fila elimina el registro existente"
           existing_record_badge: existente
           existing_record_title: Este registro ya existe en el repositorio y se enlazará durante la importación.
           shared_badge: compartido
@@ -347,6 +367,17 @@ es:
               suggestion: "Consulte el vocabulario controlado para ver los términos válidos."
           critical_errors: Los errores críticos deben corregirse antes de la importación.
           did_you_mean: ¿Quisiste decir "%{suggestion}"?
+          deleted_record_reference_validator:
+            errors:
+              message: "'%{value}' se elimina con esta importación, por lo que esta fila no puede relacionarse con él."
+              suggestion: "Quite '%{value}' del valor de %{field} de esta fila, o conserve ese registro."
+          delete_record_validator:
+            errors:
+              message: "Ningún registro existente coincide con '%{value}', por lo que esta fila no tiene nada que eliminar."
+              suggestion: "Corrija el valor de %{field} o quite el valor de eliminación de esta fila."
+            warnings:
+              message: "'%{value}' coincide con un registro existente, por lo que esta fila lo eliminará."
+              suggestion: "Si no tenía intención de eliminar este registro, quite el valor de eliminación de esta fila."
           duplicate_identifier_validator:
             errors:
               message: "%{field} duplicado '%{value}': también aparece en la fila %{original_row}."
@@ -411,6 +442,45 @@ es:
             message_column_empty: "No se proporcionó ningún modelo — todas las filas se importarán como '%{default_work_type}'."
             suggestion_column_empty: "Añada valores de modelo a la columna 'model' de su CSV si desea usar un tipo de trabajo diferente para algunas filas."
             suggestion_column_missing: "Añada una columna 'model' a su CSV si desea usar un tipo de trabajo diferente para algunas filas."
+          file_set_files_validator:
+            errors:
+              more_than_one_file:
+                message: "Esta fila de conjunto de archivos incluye %{value} archivos; una fila de conjunto de archivos admite uno."
+                suggestion: "Indique un archivo por fila de conjunto de archivos, o indique varios archivos en una fila de obra, que crea un conjunto de archivos para cada uno."
+          true_false_validator:
+            errors:
+              message: "\"%{value}\" en %{field} no es ni verdadero ni falso."
+              suggestion: "Use true o false, yes o no, o 1 o 0. Una celda vacía significa false."
+          visibility_validator:
+            errors:
+              unknown_visibility:
+                message: "La visibilidad \"%{value}\" no es open, authenticated, restricted, embargo ni lease."
+                suggestion: "Use uno de esos valores o deje la celda vacía para usar la visibilidad predeterminada."
+              unknown_collection_visibility:
+                message: "La visibilidad \"%{value}\" no es open, authenticated ni restricted, las únicas visibilidades que admite una colección."
+                suggestion: "Use uno de esos valores o deje la celda vacía para usar la visibilidad del importador."
+              unknown_visibility_during_embargo:
+                message: "La visibilidad durante el embargo es \"%{value}\", no open, authenticated ni restricted."
+                suggestion: "Establezca visibility_during_embargo en la visibilidad que tiene el elemento hasta que termine el embargo."
+              past_embargo_date:
+                message: "La fecha de liberación del embargo %{value} no es posterior a hoy."
+                suggestion: "Use una fecha de liberación posterior a hoy o una visibilidad sin embargo."
+              invalid_embargo_date:
+                message: "La fecha de liberación del embargo %{value} no es una fecha."
+                suggestion: "Escriba la fecha con el formato YYYY-MM-DD."
+              unknown_visibility_during_lease:
+                message: "La visibilidad durante el arrendamiento es \"%{value}\", no open, authenticated ni restricted."
+                suggestion: "Establezca visibility_during_lease en la visibilidad que tiene el elemento hasta que termine el arrendamiento."
+              past_lease_date:
+                message: "La fecha de vencimiento del arrendamiento %{value} no es posterior a hoy."
+                suggestion: "Use una fecha de vencimiento posterior a hoy o una visibilidad sin arrendamiento."
+              invalid_lease_date:
+                message: "La fecha de vencimiento del arrendamiento %{value} no es una fecha."
+                suggestion: "Escriba la fecha con el formato YYYY-MM-DD."
+          remove_and_rerun_validator:
+            warnings:
+              message: "'%{value}' coincide con un registro existente, por lo que esta fila lo eliminará y lo volverá a importar."
+              suggestion: "Si quería actualizar el registro directamente, quite el valor de remove_and_rerun de esta fila."
           required_field_validator:
             errors:
               message: "El campo '%{field}' es obligatorio pero está vacío para esta fila."

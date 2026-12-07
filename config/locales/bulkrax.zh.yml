@@ -91,6 +91,10 @@ zh:
           public: 民众
       browse_everything:
         add_cloud_files: 添加云文件
+      create_new_records:
+        heading: "来自其他来源的数据"
+        hint: "导入来自其他来源的数据（例如另一个站点的导出文件）时，请勾选此框，这样 ID 就不会被当作现有记录来查找。新行将成为新记录，之前导入过的行将被更新。ID 仅用于将行与其父级或子级关联。"
+        label: "从外部来源导入数据"
       csv:
         add_csv_to_import: 添加要导入的 CSV 或 ZIP 文件：
         add_files_hint: 选择要上传的文件。文件名必须唯一，并且文件名必须在随附的 CSV 文件中名为“file”的列中引用。
@@ -155,13 +159,22 @@ zh:
           override_rights_statement: 如果选中，则始终使用选定的权限语句。如果未选中，则使用记录中的 dc:rights，并且仅当 dc:rights 为空时才使用提供的值。
           thumbnail_url_html: |
             <p>
-              缩略图 URL 允许对 URL 中的任何已识别信息进行基本模板化和替换。例如：
+              缩略图 URL 按原样使用，也可以引用每条收割记录中的字段。字段名即 feed 中的元素名称：
+              <code>{field:NAME}</code> 读取记录的元数据，<code>{header:NAME}</code> 读取 OAI 头部。例如：
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{field:dc:identifier}?size=L
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= record.header.identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{header:identifier | split(":", -1)}?size=L
+            </p>
+            <p>
+              字段名只能出现在路径片段或查询参数的值中；协议、主机和端口必须是字面值，每个值都会自动进行
+              URL 编码。无论是否引用字段，该设置都必须是 http 或 https URL。如果只需要值的一部分，可以用
+              <code>|</code> 添加转换：<code>{header:identifier | split(":", -1)}</code> 表示标识符中
+              以冒号分隔的最后一段。缺少所引用字段的记录将不带缩略图导入。不再支持
+              &lt;&#37;= identifier.split(':').last &#37;&gt; 这类 ERB 模板，此类设置会被拒绝；仍保留
+              旧设置的导入器会一直导致其条目失败，直到修改该设置。
             </p>
         labels:
           set: 设置（源）
@@ -217,6 +230,7 @@ zh:
           remove_file: 删除文件
           render_error: 验证已完成，但结果无法显示。请重试。
           review_admin_set: 管理员设置：
+          review_deletions: "删除的记录数：%{count}"
           review_first_n_records: 前 %{count} 条记录
           review_limit: 限制：
           review_name: 姓名：
@@ -225,6 +239,8 @@ zh:
           review_total: 总计 %{total} — %{collections} 个收藏集，%{works} 个作品，%{file_sets} 个文件集
           review_visibility: 能见度：
           server_error: 验证过程中服务器出错。请重试或联系客服。
+          deleting_record_badge: "删除"
+          deleting_record_title: "此行将删除现有记录"
           existing_record_badge: 已存在
           existing_record_title: 此记录已存在于存储库中，导入时将进行关联。
           shared_badge: 共享
@@ -347,6 +363,17 @@ zh:
               suggestion: "请检查受控词表以获取有效术语。"
           critical_errors: 导入前必须修复关键错误。
           did_you_mean: 您是不是想输入“%{suggestion}”？
+          deleted_record_reference_validator:
+            errors:
+              message: "'%{value}' 将被此次导入删除，因此此行无法与其关联。"
+              suggestion: "请从此行的 %{field} 值中移除 '%{value}'，或保留该记录。"
+          delete_record_validator:
+            errors:
+              message: "没有现有记录与 '%{value}' 匹配，因此此行没有可删除的内容。"
+              suggestion: "请更正 %{field} 的值，或从此行中移除删除值。"
+            warnings:
+              message: "'%{value}' 与现有记录匹配，因此此行将删除该记录。"
+              suggestion: "如果您不打算删除此记录，请从此行中移除删除值。"
           duplicate_identifier_validator:
             errors:
               message: "重复的 %{field} '%{value}' — 也出现在第 %{original_row} 行。"
@@ -411,6 +438,45 @@ zh:
             message_column_empty: "未提供模型 — 所有行将以 '%{default_work_type}' 导入。"
             suggestion_column_empty: "如果您想为某些行使用不同的作品类型，请在 CSV 的 'model' 列中添加模型值。"
             suggestion_column_missing: "如果您想为某些行使用不同的作品类型，请在 CSV 中添加 'model' 列。"
+          file_set_files_validator:
+            errors:
+              more_than_one_file:
+                message: "此文件集行列出了 %{value} 个文件；一个文件集行只接受一个文件。"
+                suggestion: "每个文件集行只列一个文件，或在作品行中列出多个文件，作品会为每个文件创建一个文件集。"
+          true_false_validator:
+            errors:
+              message: "%{field} 中的 \"%{value}\" 既不是真也不是假。"
+              suggestion: "请使用 true 或 false、yes 或 no、1 或 0。空单元格表示 false。"
+          visibility_validator:
+            errors:
+              unknown_visibility:
+                message: "可见性\"%{value}\"不是 open、authenticated、restricted、embargo 或 lease 之一。"
+                suggestion: "请使用其中一个值，或将该单元格留空以使用默认可见性。"
+              unknown_collection_visibility:
+                message: "可见性\"%{value}\"不是 open、authenticated 或 restricted，而集合只接受这几种可见性。"
+                suggestion: "请使用其中一个值，或将该单元格留空以使用导入器的可见性。"
+              unknown_visibility_during_embargo:
+                message: "时滞期间的可见性为\"%{value}\"，而不是 open、authenticated 或 restricted。"
+                suggestion: "请将 visibility_during_embargo 设置为该项目在时滞结束前的可见性。"
+              past_embargo_date:
+                message: "时滞解除日期 %{value} 不晚于今天。"
+                suggestion: "请使用晚于今天的解除日期，或使用不带时滞的可见性。"
+              invalid_embargo_date:
+                message: "时滞解除日期 %{value} 不是有效日期。"
+                suggestion: "请按 YYYY-MM-DD 格式填写日期。"
+              unknown_visibility_during_lease:
+                message: "租借期间的可见性为\"%{value}\"，而不是 open、authenticated 或 restricted。"
+                suggestion: "请将 visibility_during_lease 设置为该项目在租借结束前的可见性。"
+              past_lease_date:
+                message: "租借到期日期 %{value} 不晚于今天。"
+                suggestion: "请使用晚于今天的到期日期，或使用不带租借的可见性。"
+              invalid_lease_date:
+                message: "租借到期日期 %{value} 不是有效日期。"
+                suggestion: "请按 YYYY-MM-DD 格式填写日期。"
+          remove_and_rerun_validator:
+            warnings:
+              message: "'%{value}' 与现有记录匹配，因此此行将删除该记录并重新导入。"
+              suggestion: "如果您打算直接更新该记录，请从此行中移除 remove_and_rerun 的值。"
           required_field_validator:
             errors:
               message: "字段 '%{field}' 是必填项，但此行中该字段为空。"

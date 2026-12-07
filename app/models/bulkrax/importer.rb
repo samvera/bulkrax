@@ -239,6 +239,17 @@ module Bulkrax
 
     DEFAULT_OBJECT_TYPES = %w[collection work file_set relationship].freeze
 
+    # A single entry re-run after the import finished may relate records a
+    # later import recreated, so the finished run's deleted identifiers
+    # (CsvParser#record_deleted_identifiers) no longer apply. While entries
+    # are still Pending, the run's own jobs still need them.
+    def clear_deleted_identifiers_unless_importing
+      return if parser_fields['deleted_identifiers'].blank? || entries.pending.exists?
+
+      parser_fields['deleted_identifiers'] = []
+      save
+    end
+
     def import_objects(types_array = nil)
       self.only_updates ||= false
       self.save if self.new_record? # Object needs to be saved for statuses
@@ -288,6 +299,19 @@ module Bulkrax
       path = File.join(parser.base_path, "import_#{path_string}")
       FileUtils.mkdir_p(path) if mkdir
       path
+    end
+
+    # Where to read the unzipped files from. Each run of the importer unzips into its own folder, but a run
+    # started by rerunning one entry unzips nothing, so it reads from the newest folder an earlier run made.
+    # Empty folders are skipped: an unzip that stopped before writing anything can leave one.
+    # Writers keep #importer_unzip_path, so a full run never reuses an earlier run's folder.
+    def unzipped_path
+      current = importer_unzip_path
+      return current if Dir.exist?(current)
+
+      prefix = File.join(parser.base_path, "import_#{id}_#{created_at.strftime('%Y%m%d%H%M%S')}_")
+      run_folders = Dir.glob("#{prefix}*").select { |path| File.directory?(path) && path.delete_prefix(prefix).match?(/\A\d+\z/) && !Dir.empty?(path) }
+      run_folders.max_by { |path| path.delete_prefix(prefix).to_i } || current
     end
 
     def errored_entries_csv_path

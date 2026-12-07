@@ -91,6 +91,10 @@ it:
           public: Pubblico
       browse_everything:
         add_cloud_files: Aggiungi file cloud
+      create_new_records:
+        heading: "Dati da un'altra fonte"
+        hint: "Quando importi dati da un'altra fonte (ad esempio l'esportazione di un altro sito), seleziona la casella in modo che gli ID non vengano cercati come record esistenti. Le nuove righe diventano nuovi record e le righe già importate vengono aggiornate. Gli ID servono solo a collegare le righe ai loro genitori o figli."
+        label: "Importa dati da una fonte esterna"
       csv:
         add_csv_to_import: 'Aggiungi file CSV o ZIP da importare:'
         add_files_hint: Seleziona i file da caricare. I nomi dei file devono essere univoci e devono essere referenziati in una colonna denominata "file" nel file CSV allegato.
@@ -155,13 +159,26 @@ it:
           override_rights_statement: Se selezionata, utilizza sempre l'istruzione dei diritti selezionata. Se non selezionata, utilizza dc:rights dal record e utilizza il valore fornito solo se dc:rights è vuoto.
           thumbnail_url_html: |
             <p>
-              L'URL miniatura consente la creazione di modelli di base e la sostituzione di qualsiasi informazione identificata nell'URL. Ad esempio:
+              L'URL miniatura viene usato così come è scritto, oppure può indicare campi di ogni record
+              raccolto. I nomi sono i nomi degli elementi presenti nel feed: <code>{field:NAME}</code>
+              legge i metadati del record e <code>{header:NAME}</code> legge l'header OAI. Ad esempio:
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{field:dc:identifier}?size=L
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= record.header.identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{header:identifier | split(":", -1)}?size=L
+            </p>
+            <p>
+              Un nome può comparire solo in un segmento del percorso o nel valore di un parametro della
+              query; schema, host e porta devono essere letterali e ogni valore viene codificato per
+              l'URL automaticamente. Indichi o no un campo, l'impostazione deve essere un URL http o
+              https. Per usare solo una parte di un valore, aggiungere <code>|</code> e una
+              trasformazione: <code>{header:identifier | split(":", -1)}</code> è l'ultima parte
+              dell'identificatore separata dai due punti. I record privi del campo indicato vengono
+              importati senza miniatura. ERB come &lt;&#37;= identifier.split(':').last &#37;&gt; non è
+              più supportato e viene rifiutato; un importatore che lo conserva fa fallire le proprie
+              voci finché l'impostazione non viene modificata.
             </p>
         labels:
           set: Set (fonte)
@@ -217,6 +234,7 @@ it:
           remove_file: Rimuovi file
           render_error: Convalida completata, ma i risultati non possono essere visualizzati. Riprova.
           review_admin_set: 'Set di amministrazione:'
+          review_deletions: "Record da eliminare: %{count}"
           review_first_n_records: primi %{count} record
           review_limit: 'Limite:'
           review_name: 'Nome:'
@@ -225,6 +243,8 @@ it:
           review_total: "%{total} totale — %{collections} collezioni, %{works} opere, %{file_sets} set di file"
           review_visibility: 'Visibilità:'
           server_error: Errore del server durante la convalida. Riprova o contatta l'assistenza.
+          deleting_record_badge: "elimina"
+          deleting_record_title: "Questa riga elimina il record esistente"
           existing_record_badge: esistente
           existing_record_title: Questo record esiste già nell'archivio e verrà collegato durante l'importazione.
           shared_badge: condiviso
@@ -347,6 +367,17 @@ it:
               suggestion: "Controllare il vocabolario controllato per i termini validi."
           critical_errors: Gli errori critici devono essere corretti prima dell'importazione.
           did_you_mean: Volevi dire "%{suggestion}"?
+          deleted_record_reference_validator:
+            errors:
+              message: "'%{value}' viene eliminato da questa importazione, quindi questa riga non può esservi collegata."
+              suggestion: "Rimuovi '%{value}' dal valore di %{field} di questa riga, oppure mantieni quel record."
+          delete_record_validator:
+            errors:
+              message: "Nessun record esistente corrisponde a '%{value}', quindi questa riga non ha nulla da eliminare."
+              suggestion: "Correggi il valore di %{field} oppure rimuovi il valore di eliminazione da questa riga."
+            warnings:
+              message: "'%{value}' corrisponde a un record esistente, quindi questa riga lo eliminerà."
+              suggestion: "Se non intendevi eliminare questo record, rimuovi il valore di eliminazione da questa riga."
           duplicate_identifier_validator:
             errors:
               message: "%{field} duplicato '%{value}' — appare anche nella riga %{original_row}."
@@ -411,6 +442,45 @@ it:
             message_column_empty: "Nessun modello fornito — tutte le righe verranno importate come '%{default_work_type}'."
             suggestion_column_empty: "Aggiungi valori modello alla colonna 'model' del tuo CSV se vuoi usare un tipo di lavoro diverso per alcune righe."
             suggestion_column_missing: "Aggiungi una colonna 'model' al tuo CSV se vuoi usare un tipo di lavoro diverso per alcune righe."
+          file_set_files_validator:
+            errors:
+              more_than_one_file:
+                message: "Questa riga di set di file elenca %{value} file; una riga di set di file ne accetta uno."
+                suggestion: "Indica un file per riga di set di file, oppure indica più file in una riga di opera, che crea un set di file per ciascuno."
+          true_false_validator:
+            errors:
+              message: "\"%{value}\" in %{field} non è né vero né falso."
+              suggestion: "Usa true o false, yes o no, oppure 1 o 0. Una cella vuota significa false."
+          visibility_validator:
+            errors:
+              unknown_visibility:
+                message: "La visibilità \"%{value}\" non è open, authenticated, restricted, embargo né lease."
+                suggestion: "Usa uno di questi valori oppure lascia la cella vuota per usare la visibilità predefinita."
+              unknown_collection_visibility:
+                message: "La visibilità \"%{value}\" non è open, authenticated né restricted, le sole visibilità che una collezione accetta."
+                suggestion: "Usa uno di questi valori oppure lascia la cella vuota per usare la visibilità dell'importatore."
+              unknown_visibility_during_embargo:
+                message: "La visibilità durante l'embargo è \"%{value}\", non open, authenticated o restricted."
+                suggestion: "Imposta visibility_during_embargo sulla visibilità che l'elemento ha fino alla fine dell'embargo."
+              past_embargo_date:
+                message: "La data di fine embargo %{value} non è successiva a oggi."
+                suggestion: "Usa una data di fine successiva a oggi oppure una visibilità senza embargo."
+              invalid_embargo_date:
+                message: "La data di fine embargo %{value} non è una data."
+                suggestion: "Scrivi la data nel formato YYYY-MM-DD."
+              unknown_visibility_during_lease:
+                message: "La visibilità durante la locazione è \"%{value}\", non open, authenticated o restricted."
+                suggestion: "Imposta visibility_during_lease sulla visibilità che l'elemento ha fino alla fine della locazione."
+              past_lease_date:
+                message: "La data di scadenza della locazione %{value} non è successiva a oggi."
+                suggestion: "Usa una data di scadenza successiva a oggi oppure una visibilità senza locazione."
+              invalid_lease_date:
+                message: "La data di scadenza della locazione %{value} non è una data."
+                suggestion: "Scrivi la data nel formato YYYY-MM-DD."
+          remove_and_rerun_validator:
+            warnings:
+              message: "'%{value}' corrisponde a un record esistente, quindi questa riga lo eliminerà e lo importerà di nuovo."
+              suggestion: "Se intendevi aggiornare il record direttamente, rimuovi il valore di remove_and_rerun da questa riga."
           required_field_validator:
             errors:
               message: "Il campo '%{field}' è obbligatorio ma è vuoto per questa riga."

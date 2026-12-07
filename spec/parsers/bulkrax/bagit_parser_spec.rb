@@ -141,6 +141,35 @@ module Bulkrax
           end
         end
 
+        describe '#records' do
+          context "when a row's model cell says Work and the importer creates a WorkResource for it" do
+            let(:work_row) { subject.records.find { |record| record[:source_identifier] == 'ghijkl' } }
+            let(:collection_row) { subject.records.find { |record| record[:source_identifier] == 'abcdef' } }
+
+            before do
+              allow(Bulkrax).to receive(:factory_class_name_coercer).and_return(Bulkrax::FactoryClassFinder::ValkyrieMigrationCoercer)
+            end
+
+            it 'attaches the bag files to that row when WorkResource is registered as a curation concern' do
+              allow(Bulkrax).to receive(:curation_concerns).and_return([WorkResource])
+
+              expect(work_row[:file]).to be_present
+            end
+
+            it 'attaches the bag files to that row when Work is registered as a curation concern' do
+              allow(Bulkrax).to receive(:curation_concerns).and_return([Work])
+
+              expect(work_row[:file]).to be_present
+            end
+
+            it 'does not attach the bag files to the row whose model cell says Collection' do
+              allow(Bulkrax).to receive(:curation_concerns).and_return([Work])
+
+              expect(collection_row[:file]).to be_blank
+            end
+          end
+        end
+
         describe 'Bag or Bags with CSV Metadata' do
           let(:entry) { FactoryBot.create(:bulkrax_csv_entry, importerexporter: csv_importer) }
 
@@ -287,6 +316,27 @@ module Bulkrax
           end
         end
       end
+
+      context 'when an entry rerun started a run that unzipped nothing' do
+        let(:importer) { FactoryBot.create(:bulkrax_importer_bagit_rdf, parser_fields: { 'import_file_path' => 'spec/fixtures/zip/simple.zip' }) }
+        let(:parser) { importer.parser }
+        let(:base_path) { Dir.mktmpdir }
+        let(:earlier) { File.join(base_path, "import_#{importer.id}_#{importer.created_at.strftime('%Y%m%d%H%M%S')}_#{importer.importer_runs.last.id}") }
+
+        after { FileUtils.rm_rf(base_path) }
+
+        before do
+          allow(parser).to receive(:base_path).and_return(base_path)
+          importer.current_run(skip_counts: true)
+          FileUtils.mkdir_p(earlier)
+          File.write(File.join(earlier, 'bagit.txt'), '')
+          importer.importer_runs.create!
+        end
+
+        it 'reads the bag the earlier run unzipped' do
+          expect(parser.send(:real_import_file_path)).to eq earlier
+        end
+      end
     end
 
     context 'when exporting a bagit file' do
@@ -312,6 +362,29 @@ module Bulkrax
           expect(Bulkrax.object_factory).to receive(:find).with('csv_entry').and_return(nil)
 
           subject.write_files
+        end
+      end
+
+      describe '#add_file_to_bag' do
+        let(:source) { Tempfile.new(['source', '.jpg']).tap { |f| f.write('image') && f.close } }
+        let(:original_file) { double('original file', mime_type: 'image/jpeg', uri: source.path) }
+        let(:file_set) { double('file set', id: '0b0fa435-f8c6-471c-ba78-7cd0868d4da6', original_file: original_file) }
+        let(:bag) { BagIt::Bag.new(Dir.mktmpdir) }
+
+        before do
+          allow(exporter).to receive(:export_type).and_return('full')
+          allow(Bulkrax.object_factory).to receive(:original_file).with(fileset: file_set).and_return(original_file)
+          allow(Bulkrax.object_factory).to receive(:filename_for).with(fileset: file_set).and_return(original_name)
+        end
+
+        context 'with a name as long as an export allows' do
+          let(:original_name) { "#{'a' * 300}.jpg" }
+
+          it 'adds the file in a folder for its file set' do
+            subject.add_file_to_bag(bag, file_set, FactoryBot.create(:bulkrax_csv_entry, importerexporter: exporter))
+
+            expect(File.read(File.join(bag.data_dir, file_set.id, "#{'a' * 216}.jpg"))).to eq('image')
+          end
         end
       end
 

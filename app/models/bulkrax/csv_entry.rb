@@ -145,6 +145,11 @@ module Bulkrax
       return raw_data
     end
 
+    # A record without a source identifier is exported with a blank one, so its id identifies the row
+    def self.source_identifier_for(raw_row, source_identifier, mapping)
+      source_identifier.presence || Bulkrax::FieldResolver.row_value(raw_row, mapping, 'id')&.last
+    end
+
     def build_metadata
       validate_record
 
@@ -152,6 +157,7 @@ module Bulkrax
       add_identifier
       establish_factory_class
       add_ingested_metadata
+      drop_linking_id
       # TODO(alishaevn): remove the collections stuff entirely and only reference collections via the new parents code
       add_collections
       add_visibility
@@ -168,7 +174,13 @@ module Bulkrax
       self.parsed_metadata = {}
       establish_factory_class
       add_ingested_metadata
+      drop_linking_id
       self.parsed_metadata
+    end
+
+    # An id that only links the sheet's rows names no record here, so the record is found by source identifier
+    def drop_linking_id
+      parsed_metadata.delete('id') if parser.create_new_records?
     end
 
     def validate_record
@@ -233,6 +245,7 @@ module Bulkrax
       build_files_metadata if Bulkrax.collection_model_class.present? && !hyrax_record.is_a?(Bulkrax.collection_model_class)
       build_relationship_metadata
       build_mapping_metadata
+      build_visibility_metadata
       self.save!
 
       self.parsed_metadata
@@ -242,12 +255,15 @@ module Bulkrax
     def build_system_metadata
       self.parsed_metadata['id'] = hyrax_record.id
       source_id = hyrax_record.send(work_identifier)
-      # Because ActiveTriples::Relation does not respond to #to_ary we can't rely on Array.wrap universally
-      source_id = source_id.to_a if source_id.is_a?(ActiveTriples::Relation)
-      source_id = Array.wrap(source_id).first
+      source_id = Array.wrap(Bulkrax.object_factory.export_values(source_id)).first
       self.parsed_metadata[source_identifier] = source_id
       model_name = Bulkrax.object_factory.model_name(resource: hyrax_record)
       self.parsed_metadata[key_for_export('model')] = model_name
+    end
+
+    # Last, so a mapped visibility column can't replace an embargo's or lease's
+    def build_visibility_metadata
+      Bulkrax.object_factory.visibility_values(resource: hyrax_record).each { |key, value| parsed_metadata[key_for_export(key)] = value }
     end
 
     def build_files_metadata
@@ -335,8 +351,7 @@ module Bulkrax
       data = hyrax_record.send(value['object'])
       return if data.empty?
 
-      data = data.to_a if data.is_a?(ActiveTriples::Relation)
-      object_metadata(Array.wrap(data), value['object'])
+      object_metadata(Array.wrap(Bulkrax.object_factory.export_values(data)), value['object'])
     end
 
     def build_value(property_name, mapping_config)
@@ -391,11 +406,7 @@ module Bulkrax
     end
 
     def prepare_export_data(datum)
-      if datum.is_a?(ActiveTriples::Resource)
-        datum.to_uri.to_s
-      else
-        datum
-      end
+      Bulkrax.object_factory.export_value(datum)
     end
 
     def object_metadata(data, object_name = nil)

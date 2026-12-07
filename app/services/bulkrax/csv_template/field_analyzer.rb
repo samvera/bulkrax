@@ -17,7 +17,7 @@ module Bulkrax
         existing = @field_list.find { |entry| entry.key?(model_name) }
         return existing if existing.present?
 
-        klass = CsvTemplate::ModelLoader.determine_klass_for(model_name)
+        klass = FactoryClassFinder.resolve(model_name)
         return {} if klass.nil?
 
         model_entry = build_field_list_entry(model_name, klass)
@@ -39,9 +39,17 @@ module Bulkrax
           model_name => {
             'properties' => extract_properties(klass),
             'required_terms' => schema_analyzer.required_terms,
-            'controlled_vocab_terms' => schema_analyzer.controlled_vocab_terms
+            'controlled_vocab_terms' => schema_analyzer.controlled_vocab_terms,
+            'true_false_terms' => true_false_terms(klass)
           }
         }
+      end
+
+      def true_false_terms(klass)
+        Bulkrax.object_factory.true_false_fields(klass: klass, admin_set_id: @admin_set_id)
+      rescue StandardError => e
+        Rails.logger.warn("Bulkrax: could not read true/false fields for #{klass}: #{e.message}")
+        []
       end
 
       def extract_properties(klass)

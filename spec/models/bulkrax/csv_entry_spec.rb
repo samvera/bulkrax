@@ -274,14 +274,37 @@ module Bulkrax
           expect(subject.source_identifier).to eq('source_identifier')
         end
 
+        context "with the row's id" do
+          before do
+            allow(subject).to receive(:raw_metadata).and_return('source_identifier' => '2', 'title' => 'some title', 'id' => 'old-1')
+          end
+
+          it 'looks for the record with that id' do
+            expect(subject.build_metadata['id']).to eq('old-1')
+          end
+
+          it 'leaves it out when the sheet only uses ids to link its rows' do
+            importer.parser_fields['create_new_records'] = '1'
+            expect(subject.build_metadata).not_to have_key('id')
+          end
+
+          it 'leaves it out of a delete row when the sheet only uses ids to link its rows' do
+            importer.parser_fields['create_new_records'] = '1'
+            expect(subject.build_metadata_for_delete).not_to have_key('id')
+          end
+        end
+
         it 'has a work id field' do
           expect(subject.work_identifier).to eq('source')
         end
 
-        it 'has custom source and work id fields' do
-          subject.importerexporter.field_mapping['title'] = { 'from' => ['title'], 'source_identifier' => true }
-          expect(subject.source_identifier).to eq('title')
-          expect(subject.work_identifier).to eq('title')
+        context 'when the title is mapped as the source identifier' do
+          let(:importer) { FactoryBot.create(:bulkrax_importer_csv, field_mapping: { 'title' => { 'from' => ['title'], 'source_identifier' => true } }) }
+
+          it 'has custom source and work id fields' do
+            expect(subject.source_identifier).to eq('title')
+            expect(subject.work_identifier).to eq('title')
+          end
         end
       end
 
@@ -827,6 +850,24 @@ module Bulkrax
 
     describe 'reads entry' do
       subject { described_class.new(importerexporter: exporter) }
+
+      context "with the record's visibility" do
+        let(:exporter) { FactoryBot.create(:bulkrax_exporter_worktype, field_mapping: { 'id' => { from: ['id'], source_identifier: true }, 'visibility' => { from: ['visibility'] } }) }
+        let(:work_obj) { Work.new(title: ['test'], visibility: 'restricted') }
+
+        before do
+          allow(subject).to receive(:hyrax_record).and_return(work_obj)
+          allow(work_obj).to receive(:id).and_return('test123')
+          allow(work_obj).to receive_messages(member_of_work_ids: [], in_work_ids: [], member_work_ids: [])
+          allow(Bulkrax.object_factory).to receive(:visibility_values).with(resource: work_obj)
+                                                                      .and_return('visibility' => 'embargo', 'embargo_release_date' => '2099-01-02')
+        end
+
+        it 'exports it, over a mapped visibility column, so an embargo keeps its visibility' do
+          metadata = subject.build_export_metadata
+          expect(metadata).to include('visibility' => 'embargo', 'embargo_release_date' => '2099-01-02')
+        end
+      end
 
       context 'with object fields prefixed' do
         let(:exporter) do
@@ -1756,6 +1797,29 @@ module Bulkrax
           entry.send(:add_file)
           expect(entry.parsed_metadata['file']).to eq(%w[spec/fixtures/csv/files/sun.jpg spec/fixtures/csv/files/moon.jpg])
         end
+      end
+    end
+
+    describe 'relationships to a record this import deletes' do
+      let(:importer) { FactoryBot.create(:bulkrax_importer_csv) }
+      let(:entry) { described_class.new(importerexporter: importer, identifier: 'work_1') }
+
+      before do
+        importer.current_run
+        importer.parser_fields['deleted_identifiers'] = ['gone']
+        importer.save!
+      end
+
+      it 'writes no pending relationship to a deleted parent' do
+        entry.parsed_metadata = { 'parents' => %w[gone kept] }
+        entry.parent_jobs
+        expect(PendingRelationship.where(child_id: 'work_1').pluck(:parent_id)).to eq(['kept'])
+      end
+
+      it 'writes no pending relationship to a deleted child' do
+        entry.parsed_metadata = { 'children' => %w[gone kept] }
+        entry.child_jobs
+        expect(PendingRelationship.where(parent_id: 'work_1').pluck(:child_id)).to eq(['kept'])
       end
     end
 

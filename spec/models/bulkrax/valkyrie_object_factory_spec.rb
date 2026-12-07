@@ -300,12 +300,738 @@ module Bulkrax
         stub_request(:head, %r{http://localhost:8986/rest/test.*}).to_return(status: 200, body: "", headers: {})
         stub_request(:get, %r{http://localhost:8986/rest/test.*}).to_return(status: 200, body: "", headers: {})
       end
-      it 'creates transactions for the parent object' do
+      it 'builds the file set through its work when Hyrax has no file set transaction' do
+        allow(described_class).to receive(:file_set_transaction?).and_return(false)
         expect(valkyrie_object_factory).to receive(:perform_transaction_for).with(object: satisfy { |data| data.id == parent_id }, attrs: {}).once
 
         valkyrie_object_factory.send(:create_file_set, of_attributes)
       end
     end
+
+    describe '.file_set_row_problem' do
+      before { allow(described_class).to receive(:file_set_transaction?).and_return(true) }
+
+      it 'is :more_than_one_file for a row listing more than one file' do
+        expect(described_class.file_set_row_problem(file_count: 2)).to eq :more_than_one_file
+      end
+
+      it 'is nil for a row listing one file' do
+        expect(described_class.file_set_row_problem(file_count: 1)).to be_nil
+      end
+
+      it 'is nil when Hyrax has no file set transaction, as its work makes a file set for each file' do
+        allow(described_class).to receive(:file_set_transaction?).and_return(false)
+
+        expect(described_class.file_set_row_problem(file_count: 2)).to be_nil
+      end
+    end
+
+    describe '.file_set_transaction?' do
+      before { allow(Hyrax::Transactions::Container).to receive(:key?).and_call_original }
+
+      it "is true where Hyrax has the file set transaction, and new file sets take their work's visibility" do
+        allow(Hyrax::Transactions::Container).to receive(:key?).with('change_set.update_file_set').and_return(true)
+
+        expect([described_class.file_set_transaction?, described_class.file_sets_take_work_visibility?]).to eq [true, true]
+      end
+
+      it 'is false on Hyrax 4, which builds file sets through their work and gives them the importer visibility' do
+        allow(Hyrax::Transactions::Container).to receive(:key?).with('change_set.update_file_set').and_return(false)
+
+        expect([described_class.file_set_transaction?, described_class.file_sets_take_work_visibility?]).to eq [false, false]
+      end
+    end
+
+    describe '.visibility_problem' do
+      let(:future) { 1.month.from_now.to_date.to_s }
+
+      {
+        "a visibility Hyrax doesn't know" => [{ visibility: 'bogus' }, :unknown_visibility],
+        'an embargo whose during visibility is missing' => [{ visibility: 'embargo', embargo_release_date: :future }, :unknown_visibility_during_embargo],
+        "an embargo whose during visibility Hyrax doesn't know" =>
+          [{ visibility: 'embargo', embargo_release_date: :future, visibility_during_embargo: 'bogus' }, :unknown_visibility_during_embargo],
+        'an embargo date of today' => [{ visibility: 'embargo', embargo_release_date: :today, visibility_during_embargo: 'restricted' }, :past_embargo_date],
+        'an embargo date that is not a date' =>
+          [{ visibility: 'embargo', embargo_release_date: '12/19/2026', visibility_during_embargo: 'restricted' }, :invalid_embargo_date],
+        'a lease whose during visibility is missing' => [{ visibility: 'lease', lease_expiration_date: :future }, :unknown_visibility_during_lease],
+        'a past lease date' => [{ visibility: 'lease', lease_expiration_date: :yesterday, visibility_during_lease: 'open' }, :past_lease_date],
+        'an embargo with no date' => [{ visibility: 'embargo', visibility_during_embargo: 'restricted' }, nil],
+        "an after visibility Hyrax doesn't know" =>
+          [{ visibility: 'embargo', embargo_release_date: :future, visibility_during_embargo: 'restricted', visibility_after_embargo: 'bogus' }, nil],
+        'a known visibility' => [{ visibility: 'open' }, nil],
+        'no visibility' => [{}, nil]
+      }.each do |row, (attributes, problem)|
+        it "is #{problem.inspect} for #{row}" do
+          dates = { future: future, today: Time.zone.today.to_s, yesterday: Time.zone.yesterday.to_s }
+          attributes = attributes.transform_values { |value| dates.fetch(value, value) }
+
+          expect(described_class.visibility_problem(attributes, model: 'WorkResource')).to eq problem
+        end
+      end
+
+      { 'bogus' => :unknown_collection_visibility, 'embargo' => :unknown_collection_visibility, 'open' => nil }.each do |visibility, problem|
+        it "is #{problem.inspect} for a collection whose visibility is #{visibility}, as its form takes no embargo or lease" do
+          expect(described_class.visibility_problem({ visibility: visibility, embargo_release_date: '2020-01-01' }, model: Bulkrax.collection_model_class.to_s))
+            .to eq problem
+        end
+      end
+
+      it "is nil for a file set on Hyrax 4, which does not apply its row's visibility" do
+        allow(described_class).to receive(:file_set_transaction?).and_return(false)
+
+        expect(described_class.visibility_problem({ visibility: 'bogus' }, model: Bulkrax.file_model_class.to_s)).to be_nil
+      end
+    end
+
+    describe '.visibility_values' do
+      include_context 'with the Valkyrie memory adapter'
+
+      def work_with(visibility:, embargo: nil, lease: nil)
+        skip "Hyrax 4's resources hold no embargo or lease" if (embargo || lease) && !WorkResource.method_defined?(:embargo_id=)
+        work = WorkResource.new(title: ['w'])
+        work.embargo_id = Hyrax.persister.save(resource: embargo).id if embargo
+        work.lease_id = Hyrax.persister.save(resource: lease).id if lease
+        work.visibility = visibility
+        work
+      end
+
+      it 'is the visibility of a record without an embargo or lease' do
+        expect(described_class.visibility_values(resource: work_with(visibility: 'restricted'))).to eq('visibility' => 'restricted')
+      end
+
+      it 'is the embargo while one is in force' do
+        embargo = Hyrax::Embargo.new(embargo_release_date: Time.zone.parse('2099-01-02'), visibility_during_embargo: 'restricted', visibility_after_embargo: 'open')
+
+        expect(described_class.visibility_values(resource: work_with(visibility: 'restricted', embargo: embargo)))
+          .to eq('visibility' => 'embargo', 'visibility_during_embargo' => 'restricted', 'embargo_release_date' => '2099-01-02', 'visibility_after_embargo' => 'open')
+      end
+
+      it 'is the lease while one is in force' do
+        lease = Hyrax::Lease.new(lease_expiration_date: Time.zone.parse('2099-03-04'), visibility_during_lease: 'open', visibility_after_lease: 'restricted')
+
+        expect(described_class.visibility_values(resource: work_with(visibility: 'open', lease: lease)))
+          .to eq('visibility' => 'lease', 'visibility_during_lease' => 'open', 'lease_expiration_date' => '2099-03-04', 'visibility_after_lease' => 'restricted')
+      end
+
+      it 'is the visibility after an embargo on its release day, where newer Hyrax still counts it as in force' do
+        embargo = Hyrax::Embargo.new(embargo_release_date: Time.zone.today.to_datetime, visibility_during_embargo: 'restricted', visibility_after_embargo: 'open')
+        allow(embargo).to receive(:active?).and_return(true)
+        work = work_with(visibility: 'restricted', embargo: embargo)
+        allow(Hyrax::EmbargoManager).to receive(:new).and_return(instance_double(Hyrax::EmbargoManager, embargo: embargo))
+
+        expect(described_class.visibility_values(resource: work)).to eq('visibility' => 'open')
+      end
+
+      it 'is the visibility after an embargo that has lapsed but Hyrax has not yet released' do
+        embargo = Hyrax::Embargo.new(embargo_release_date: Time.zone.parse('2020-01-02'), visibility_during_embargo: 'restricted', visibility_after_embargo: 'open')
+
+        expect(described_class.visibility_values(resource: work_with(visibility: 'restricted', embargo: embargo))).to eq('visibility' => 'open')
+      end
+
+      it 'is the visibility after a lease that has lapsed but Hyrax has not yet released' do
+        lease = Hyrax::Lease.new(lease_expiration_date: Time.zone.parse('2020-03-04'), visibility_during_lease: 'open', visibility_after_lease: 'restricted')
+
+        expect(described_class.visibility_values(resource: work_with(visibility: 'open', lease: lease))).to eq('visibility' => 'restricted')
+      end
+
+      it "is the record's own visibility once Hyrax has released its embargo, which keeps the date, and the visibility has since changed" do
+        embargo = Hyrax::Embargo.new(embargo_release_date: Time.zone.parse('2020-01-02'), visibility_during_embargo: 'restricted', visibility_after_embargo: 'open')
+
+        expect(described_class.visibility_values(resource: work_with(visibility: 'authenticated', embargo: embargo))).to eq('visibility' => 'authenticated')
+      end
+
+      it "is the record's own visibility once Hyrax has released its lease, which keeps the date, and the visibility has since changed" do
+        lease = Hyrax::Lease.new(lease_expiration_date: Time.zone.parse('2020-03-04'), visibility_during_lease: 'open', visibility_after_lease: 'restricted')
+
+        expect(described_class.visibility_values(resource: work_with(visibility: 'authenticated', lease: lease))).to eq('visibility' => 'authenticated')
+      end
+    end
+
+    describe '#perform_transaction_for' do
+      include_context 'with the Valkyrie memory adapter'
+
+      let(:work) { Hyrax.persister.save(resource: WorkResource.new(title: ['before'])) }
+      let(:factory) do
+        described_class.new(attributes: {}, source_identifier_value: 'work-1', work_identifier: :bulkrax_identifier,
+                            work_identifier_search_field: 'bulkrax_identifier_tesim', user: create(:user), klass: WorkResource)
+      end
+
+      it "saves the record through Hyrax's form and transaction" do
+        saved = factory.send(:perform_transaction_for, object: work, attrs: { title: ['after'] }) { factory.transactions['change_set.apply'] }
+
+        expect(saved.title).to eq ['after']
+      end
+
+      context 'when the form has a true/false field' do
+        let(:form_class) { Class.new(Hyrax::Forms::ResourceForm(WorkResource)) { property :hidden, virtual: true, type: Dry::Types['params.bool'] } }
+        # Hyrax 4's form takes the resource as a positional argument
+        let(:form) { form_class.instance_method(:initialize).parameters.include?([:key, :resource]) ? form_class.new(resource: work) : form_class.new(work) }
+
+        before { allow(factory).to receive(:resource_form_for).and_return(form) }
+
+        { '' => false, 'No' => false, 'False' => false, ' YES ' => true }.each do |cell, value|
+          it "reads #{cell.inspect} as #{value}" do
+            factory.send(:perform_transaction_for, object: work, attrs: { hidden: cell }) { factory.transactions['change_set.apply'] }
+
+            expect(form.hidden).to be value
+          end
+        end
+
+        it 'fails the row for a value that is neither true nor false' do
+          expect { factory.send(:perform_transaction_for, object: work, attrs: { hidden: 'maybe' }) { factory.transactions['change_set.apply'] } }
+            .to raise_error(StandardError, /hidden.*maybe/)
+        end
+
+        it 'lists the field among the true/false fields of its model' do
+          allow(described_class).to receive(:resource_form_for).and_return(form)
+
+          expect(described_class.true_false_fields(klass: WorkResource)).to eq ['hidden']
+        end
+      end
+    end
+
+    describe 'importing a file set row' do
+      include_context 'with the Valkyrie memory adapter'
+
+      let(:user) { create(:user) }
+      let(:work) { Hyrax.persister.save(resource: WorkResource.new(title: ['parent'], depositor: user.user_key)) }
+      let(:fixture_path) { Bulkrax::Engine.root.join('spec', 'fixtures', 'removed.png').to_s }
+      let(:release_date) { 1.month.from_now.to_date }
+
+      before do
+        skip 'Hyrax 4 has no file set transaction' unless described_class.file_set_transaction?
+        # Hyrax's lock manager needs Redis
+        allow_any_instance_of(Hyrax::LockManager).to receive(:lock).and_yield # rubocop:disable RSpec/AnyInstance
+      end
+
+      def build_factory(klass: Hyrax::FileSet, **row)
+        attributes = { 'title' => ['first'], 'parents' => [work.id.to_s], 'file' => [fixture_path] }.merge(row)
+        described_class.new(attributes: attributes, source_identifier_value: 'fs-1', work_identifier: :bulkrax_identifier,
+                            work_identifier_search_field: 'bulkrax_identifier_tesim', related_parents_parsed_mapping: 'parents',
+                            user: user, klass: klass).tap do |factory|
+          allow(factory).to receive(:find_record) { [nil, reloaded(work)] }
+        end
+      end
+
+      def import(**row)
+        build_factory(**row).tap { |factory| factory.send(:create) }
+        file_sets.last
+      end
+
+      def file_sets
+        Hyrax.query_service.find_all_of_model(model: Hyrax::FileSet).to_a
+      end
+
+      def reloaded(resource)
+        Hyrax.query_service.find_by(id: resource.id)
+      end
+
+      def save_work_with(visibility: nil, embargo: nil)
+        work.visibility = visibility if visibility
+        work.embargo = Hyrax.persister.save(resource: embargo) if embargo
+        Hyrax::EmbargoManager.apply_embargo_for(resource: work)
+        work.permission_manager.acl.save
+        Hyrax.persister.save(resource: work)
+      end
+
+      it "gives the file set the row's metadata, shaped as a work's would be" do
+        file_set = import('description' => ['A description'], 'keyword' => [''])
+
+        expect(file_set).to have_attributes(title: ['first'], description: ['A description'], keyword: [])
+      end
+
+      it 'attaches the file set to its work' do
+        file_set = import
+
+        expect(reloaded(work).member_ids).to eq [file_set.id]
+      end
+
+      it "saves nothing when the work's lock can't be taken" do
+        allow_any_instance_of(Hyrax::LockManager).to receive(:lock).and_raise(Hyrax::LockManager::UnableToAcquireLockError) # rubocop:disable RSpec/AnyInstance
+
+        expect { import }.to raise_error(Bulkrax::Lockable::RecordLockedError)
+        expect(file_sets).to be_empty
+      end
+
+      it "queues the file's ingest and announces the attachment" do
+        file_set = nil
+        expect { file_set = import }.to have_enqueued_job(ValkyrieIngestJob)
+        expect(Hyrax.publisher).to have_received(:publish).with('file.set.attached', hash_including(file_set: file_set))
+      end
+
+      it "keeps its work's permissions, as well as the row's visibility" do
+        work.permission_manager.edit_groups = ['editors']
+        work.permission_manager.acl.save
+
+        file_set = import('visibility' => 'open')
+
+        expect(file_set).to have_attributes(edit_groups: include('editors'), visibility: 'open')
+      end
+
+      it "gives the file set the row's visibility" do
+        save_work_with(visibility: 'restricted')
+
+        expect(import('visibility' => 'open').visibility).to eq 'open'
+      end
+
+      it "applies the row's embargo" do
+        file_set = import('visibility' => 'embargo', 'embargo_release_date' => release_date.to_s,
+                          'visibility_during_embargo' => 'authenticated', 'visibility_after_embargo' => 'open')
+
+        expect(file_set.visibility).to eq 'authenticated'
+        expect(file_set.embargo).to have_attributes(visibility_during_embargo: 'authenticated', visibility_after_embargo: 'open')
+        expect(file_set.embargo.embargo_release_date.to_date).to eq release_date
+      end
+
+      it "applies the row's lease" do
+        file_set = import('visibility' => 'lease', 'lease_expiration_date' => release_date.to_s,
+                          'visibility_during_lease' => 'open', 'visibility_after_lease' => 'restricted')
+
+        expect(file_set.visibility).to eq 'open'
+        expect(file_set.lease).to have_attributes(visibility_during_lease: 'open', visibility_after_lease: 'restricted')
+      end
+
+      it 'fails a row that lists more than one file, without creating a file set' do
+        expect { import('file' => [fixture_path, fixture_path]) }
+          .to raise_error(StandardError, 'fs-1: This file set row lists 2 files; a file set row takes one.')
+        expect(file_sets).to be_empty
+      end
+
+      it 'fails a row that lists a file and a remote file, without creating a file set' do
+        allow_any_instance_of(described_class).to receive(:download_file).and_return(fixture_path) # rubocop:disable RSpec/AnyInstance
+
+        expect { import('file' => [fixture_path], 'remote_files' => [{ url: 'https://example.com/other.png', file_name: 'other.png' }]) }
+          .to raise_error(StandardError, 'fs-1: This file set row lists 2 files; a file set row takes one.')
+        expect(file_sets).to be_empty
+      end
+
+      it 'makes one file set from a thumbnail given as a url and file name' do
+        allow_any_instance_of(described_class).to receive(:download_file).and_return(fixture_path) # rubocop:disable RSpec/AnyInstance
+
+        import('file' => [], 'thumbnail_url' => { url: 'https://example.com/thumbnail.png', file_name: 'thumbnail.png' })
+
+        expect(file_sets.size).to eq 1
+      end
+
+      it 'fails a row whose embargo date has passed, without creating a file set' do
+        yesterday = Time.zone.yesterday.to_s
+        expect do
+          import('visibility' => 'embargo', 'embargo_release_date' => yesterday,
+                 'visibility_during_embargo' => 'restricted', 'visibility_after_embargo' => 'open')
+        end.to raise_error(StandardError, "fs-1: The embargo release date #{yesterday} is not after today.")
+        expect(file_sets).to be_empty
+      end
+
+      it 'fails a row naming an embargo without its visibility while in effect, without creating a file set' do
+        expect { import('visibility' => 'embargo', 'embargo_release_date' => release_date.to_s, 'visibility_after_embargo' => 'open') }
+          .to raise_error(StandardError, 'fs-1: The visibility during the embargo is "", not open, authenticated or restricted.')
+        expect(file_sets).to be_empty
+      end
+
+      context 'when the row is imported again' do
+        def reimport(file_set, **row)
+          attributes = { 'id' => file_set.id.to_s, 'title' => ['first'], 'parents' => [work.id.to_s] }.merge(row)
+          factory = described_class.new(attributes: attributes, source_identifier_value: 'fs-1', work_identifier: :bulkrax_identifier,
+                                        work_identifier_search_field: 'bulkrax_identifier_tesim', related_parents_parsed_mapping: 'parents',
+                                        user: user, klass: Hyrax::FileSet)
+          allow(factory).to receive(:find_record) { [nil, reloaded(work)] }
+          factory.instance_variable_set(:@object, file_set)
+          factory.send(:update)
+          reloaded(file_set)
+        end
+
+        it 'fails a row that lists more than one file, leaving the file set as it was' do
+          file_set = import('description' => ['A description'])
+
+          expect { reimport(file_set, 'description' => ['New description'], 'file' => [fixture_path, fixture_path.sub('removed', 'other')]) }
+            .to raise_error(StandardError, 'fs-1: This file set row lists 2 files; a file set row takes one.')
+          expect(reloaded(file_set).description).to eq ['A description']
+        end
+
+        it 'clears a blank cell when blank values are removed before the form, as for a work' do
+          allow_any_instance_of(described_class).to receive(:transformation_removes_blank_hash_values?).and_return(true) # rubocop:disable RSpec/AnyInstance
+          file_set = import('description' => ['A description'])
+
+          expect(reimport(file_set, 'description' => ['']).description).to eq []
+        end
+
+        it 'clears a field whose cell is blank' do
+          file_set = import('description' => ['A description'])
+
+          expect(reimport(file_set, 'description' => ['']).description).to eq []
+        end
+
+        it "updates the row's metadata" do
+          file_set = import('description' => ['A description'])
+
+          expect(reimport(file_set, 'description' => ['New description']).description).to eq ['New description']
+        end
+
+        context "with a property Hyrax's file set form leaves out" do
+          let(:rights) { ['http://rightsstatements.org/vocab/InC/1.0/'] }
+          let(:file_set) { import('rights_statement' => rights) }
+
+          it 'updates it' do
+            other_rights = ['http://rightsstatements.org/vocab/NoC-US/1.0/']
+
+            expect(reimport(file_set, 'rights_statement' => other_rights).rights_statement).to eq other_rights
+          end
+
+          it 'clears it when its cell is blank' do
+            expect(reimport(file_set, 'rights_statement' => ['']).rights_statement).to eq []
+          end
+
+          it 'clears it when its cell is blank and blank values are removed before the form, as for a work' do
+            allow_any_instance_of(described_class).to receive(:transformation_removes_blank_hash_values?).and_return(true) # rubocop:disable RSpec/AnyInstance
+
+            expect(reimport(file_set, 'rights_statement' => ['']).rights_statement).to eq []
+          end
+
+          it 'leaves it alone when the row has no column for it' do
+            expect(reimport(file_set, 'description' => ['New description']).rights_statement).to eq rights
+          end
+        end
+
+        it 'keeps the alternate ids it already has, adding its source identifier' do
+          file_set = import
+          file_set.alternate_ids = ['legacy-1']
+          Hyrax.persister.save(resource: file_set)
+
+          expect(reimport(file_set).alternate_ids.map(&:to_s)).to contain_exactly('legacy-1', 'fs-1')
+        end
+
+        it 'keeps its source identifier among its alternate ids once' do
+          expect(reimport(import).alternate_ids.map(&:to_s)).to eq ['fs-1']
+        end
+      end
+
+      context 'when the file set form has none of its metadata fields' do
+        before do
+          stub_const('UntitledFormFileSet', Class.new(Hyrax::FileSet))
+          stub_const('UntitledFormFileSetForm', Class.new(Hyrax::Forms::ResourceForm))
+          allow(Bulkrax).to receive(:file_model_class).and_return(UntitledFormFileSet)
+        end
+
+        it 'titles a file set whose row has no title with its file name' do
+          build_factory(klass: UntitledFormFileSet, 'title' => []).send(:create)
+
+          expect(Hyrax.query_service.find_all_of_model(model: UntitledFormFileSet).map(&:title)).to eq [['removed.png']]
+        end
+
+        it "keeps the row's location" do
+          location = 'http://sws.geonames.org/5128581/'
+          build_factory(klass: UntitledFormFileSet, 'based_near' => [location]).send(:create)
+
+          expect(Hyrax.query_service.find_all_of_model(model: UntitledFormFileSet).map { |file_set| file_set.based_near.map(&:to_s) }).to eq [[location]]
+        end
+      end
+
+      it 'titles a file set whose row has no title with its file name' do
+        expect(import('title' => []).title).to eq ['removed.png']
+      end
+
+      it 'titles a file set whose title cell is blank with its file name' do
+        expect(import('title' => ['']).title).to eq ['removed.png']
+      end
+
+      it "stores a remote file under its own name, not the download's" do
+        download = Tempfile.new.tap { |file| file.binmode && file.write(File.binread(fixture_path)) && file.close }
+        allow_any_instance_of(described_class).to receive(:download_file).and_return(download.path) # rubocop:disable RSpec/AnyInstance
+
+        file_set = import('title' => [], 'file' => [], 'remote_files' => [{ url: 'https://example.com/cover.png', file_name: 'cover.png' }])
+
+        expect(file_set).to have_attributes(title: ['cover.png'], label: 'cover.png')
+        expect(Hyrax::UploadedFile.last.file.file.original_filename).to eq 'cover.png'
+      end
+
+      it "keeps its work's permissions when Hyrax builds the form on a copy, as for flexible metadata" do
+        allow_any_instance_of(described_class).to receive(:resource_form_for).and_wrap_original do |original, resource, admin_set_id| # rubocop:disable RSpec/AnyInstance
+          original.call(resource.class.new(resource.attributes), admin_set_id)
+        end
+        work.permission_manager.edit_groups = ['editors']
+        work.permission_manager.acl.save
+
+        expect(import('visibility' => 'open')).to have_attributes(edit_groups: include('editors'), visibility: 'open')
+      end
+
+      context 'when the file set has the source identifier property but its form has no field for it' do
+        before do
+          stub_const('IdentifiedFileSet', Class.new(Hyrax::FileSet) { attribute :bulkrax_identifier, Valkyrie::Types::String })
+          stub_const('IdentifiedFileSetForm', Class.new(Hyrax::Forms::FileSetForm))
+          allow(Bulkrax).to receive(:file_model_class).and_return(IdentifiedFileSet)
+        end
+
+        it 'keeps the source identifier, so a later import can find the file set' do
+          build_factory(klass: IdentifiedFileSet, 'bulkrax_identifier' => ['fs-1']).send(:create)
+
+          expect(Hyrax.query_service.find_all_of_model(model: IdentifiedFileSet).map(&:bulkrax_identifier)).to eq ['fs-1']
+        end
+      end
+
+      it "keeps the row's values for file set properties that Hyrax's file set form leaves out" do
+        rights = ['http://rightsstatements.org/vocab/InC/1.0/']
+        file_set = import('rights_statement' => rights, 'resource_type' => ['Image'], 'abstract' => ['An abstract'])
+
+        expect(file_set).to have_attributes(rights_statement: rights, resource_type: ['Image'], abstract: ['An abstract'])
+      end
+
+      it "takes no repository id from the row's id column" do
+        expect(import('id' => 'id-from-the-csv').id.to_s).not_to eq 'id-from-the-csv'
+      end
+
+      it 'keeps its source identifier among its alternate ids' do
+        expect(import.alternate_ids.map(&:to_s)).to eq ['fs-1']
+      end
+
+      context 'without a visibility on the row' do
+        it "takes its work's visibility when the visibility cell is blank" do
+          save_work_with(visibility: 'open')
+
+          expect(import('visibility' => '').visibility).to eq 'open'
+        end
+
+        it "takes its work's visibility when the row has no visibility column" do
+          save_work_with(visibility: 'open')
+
+          expect(import.visibility).to eq 'open'
+        end
+
+        it "takes the embargo its work has once locked, not when the row was read" do
+          save_work_with(visibility: 'open')
+          read_before_the_embargo = reloaded(work)
+          save_work_with(embargo: Hyrax::Embargo.new(embargo_release_date: release_date, visibility_during_embargo: 'restricted',
+                                                     visibility_after_embargo: 'open'))
+          factory = build_factory
+          allow(factory).to receive(:find_record).and_return([nil, read_before_the_embargo])
+
+          factory.send(:create)
+
+          expect(file_sets.last.embargo).to have_attributes(visibility_after_embargo: 'open')
+        end
+
+        it "takes its work's embargo" do
+          save_work_with(embargo: Hyrax::Embargo.new(embargo_release_date: release_date, visibility_during_embargo: 'restricted',
+                                                     visibility_after_embargo: 'open'))
+          file_set = import
+
+          expect(file_set.visibility).to eq 'restricted'
+          expect(file_set.embargo).to have_attributes(visibility_after_embargo: 'open')
+        end
+      end
+
+      context 'when the row runs again after stopping before its file set was attached' do
+        let(:file_set) do
+          Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['first'], creator: [user.user_key], depositor: user.user_key))
+        end
+
+        def run_again(saved, update_files: false, **row)
+          build_factory(**row).tap do |factory|
+            factory.instance_variable_set(:@object, saved)
+            factory.update_files = update_files
+            yield factory if block_given?
+            factory.send(:update)
+          end
+        end
+
+        it 'attaches the file set to its work' do
+          run_again(file_set)
+
+          expect(reloaded(work).member_ids).to eq [file_set.id]
+        end
+
+        it "ingests the row's file, which the file set never got" do
+          expect { run_again(file_set) }.to have_enqueued_job(ValkyrieIngestJob)
+        end
+
+        it "gives the file set its work's visibility" do
+          save_work_with(visibility: 'open')
+          run_again(file_set)
+
+          expect(reloaded(file_set).visibility).to eq 'open'
+        end
+
+        it 'fails the row when another work holds the file set, and moves nothing' do
+          other = WorkResource.new(title: ['other'], member_ids: [file_set.id])
+          other = Hyrax.persister.save(resource: other)
+
+          expect { run_again(file_set) }.to raise_error(StandardError, /belongs to #{other.id}.*can't belong to more than one work/)
+          expect(reloaded(work).member_ids).to be_empty
+          expect(reloaded(other).member_ids).to eq [file_set.id]
+        end
+
+        context 'when another work holds the file set' do
+          before { Hyrax.persister.save(resource: WorkResource.new(title: ['other'], member_ids: [file_set.id])) }
+
+          it "fails the row before changing the file set's metadata" do
+            expect { run_again(file_set, 'title' => ['changed']) }.to raise_error(StandardError, /can't belong to more than one work/)
+            expect(reloaded(file_set).title).to eq ['first']
+          end
+
+          it "fails the row before downloading a replacement for the file set's file" do
+            remote_file = { 'url' => 'https://example.com/remote.png', 'file_name' => 'remote.png' }
+            factory = nil
+
+            expect do
+              run_again(file_set, update_files: true, 'file' => [], 'remote_files' => [remote_file]) do |f|
+                factory = f
+                allow(f).to receive(:download_file)
+              end
+            end.to raise_error(StandardError, /can't belong to more than one work/)
+            expect(factory).not_to have_received(:download_file)
+          end
+        end
+
+        it 'attaches nothing when the row names no parent' do
+          run_again(file_set, 'parents' => [])
+
+          expect(reloaded(work).member_ids).to be_empty
+        end
+
+        it 'leaves a file set its work already holds as it is' do
+          attached = import
+
+          expect { run_again(attached) }.not_to have_enqueued_job(ValkyrieIngestJob)
+          expect(reloaded(work).member_ids).to eq [attached.id]
+        end
+
+        it "ingests the row's remote file, which the file set never got" do
+          remote_file = { 'url' => 'https://example.com/remote.png', 'file_name' => 'remote.png' }
+          download = Tempfile.new(['remote', '.png'], binmode: true).tap { |f| f.write(File.binread(fixture_path)) && f.close }
+
+          expect do
+            run_again(file_set, 'file' => [], 'remote_files' => [remote_file]) do |factory|
+              allow(factory).to receive(:download_file).and_return(download.path)
+            end
+          end.to have_enqueued_job(ValkyrieIngestJob)
+          expect(reloaded(work).member_ids).to eq [file_set.id]
+        end
+
+        it "ingests the row's thumbnail url when that is its only file" do
+          thumbnail_url = { 'url' => 'https://example.com/thumbnail.png', 'file_name' => 'thumbnail.png' }
+          download = Tempfile.new(['thumbnail', '.png'], binmode: true).tap { |f| f.write(File.binread(fixture_path)) && f.close }
+
+          expect do
+            run_again(file_set, 'file' => [], 'thumbnail_url' => thumbnail_url) do |factory|
+              allow(factory).to receive(:download_file).and_return(download.path)
+            end
+          end.to have_enqueued_job(ValkyrieIngestJob)
+        end
+
+        it 'attaches nothing more when another run of the row attached the file set while this one waited for the lock' do
+          expect do
+            run_again(file_set) do |factory|
+              allow(factory).to receive(:acquire_lock_for).and_wrap_original do |original, *args, &block|
+                described_class.add_child_to_parent_work(parent: work, child: file_set)
+                original.call(*args, &block)
+              end
+            end
+          end.not_to have_enqueued_job(ValkyrieIngestJob)
+          expect(reloaded(work).member_ids).to eq [file_set.id]
+        end
+
+        it "removes the file it prepared when another run of the row attached the file set while this one waited for the lock" do
+          expect do
+            run_again(file_set) do |factory|
+              allow(factory).to receive(:acquire_lock_for).and_wrap_original do |original, *args, &block|
+                described_class.add_child_to_parent_work(parent: work, child: file_set)
+                original.call(*args, &block)
+              end
+            end
+          end.not_to change(Hyrax::UploadedFile, :count)
+        end
+
+        it "prepares the file before locking its work, as a download can outlast the lock" do
+          prepared = false
+          run_again(file_set) do |factory|
+            allow(factory).to receive(:prep_fileset_content).and_wrap_original { |original, *args| original.call(*args).tap { prepared = true } }
+            allow(factory).to receive(:acquire_lock_for).and_wrap_original do |original, *args, &block|
+              expect(prepared).to be true
+              original.call(*args, &block)
+            end
+          end
+        end
+
+        it 'makes one upload of the file when the run updates files' do
+          expect { run_again(file_set, update_files: true) }.to change(Hyrax::UploadedFile, :count).by(1)
+        end
+
+        context 'when the file set already has its file' do
+          let(:with_original) do
+            original = Hyrax.persister.save(resource: Hyrax::FileMetadata.new(file_set_id: file_set.id, pcdm_use: [Hyrax::FileMetadata::Use::ORIGINAL_FILE]))
+            file_set.file_ids = [original.id]
+            Hyrax.persister.save(resource: file_set)
+          end
+
+          it 'attaches the file set without uploading the file again' do
+            expect { run_again(with_original) }.not_to have_enqueued_job(ValkyrieIngestJob)
+            expect(reloaded(work).member_ids).to eq [file_set.id]
+          end
+        end
+
+        it "keeps the row's own visibility" do
+          save_work_with(visibility: 'open')
+          run_again(file_set, 'visibility' => 'restricted')
+
+          expect(reloaded(file_set).visibility).to eq 'restricted'
+        end
+
+        it "takes its work's embargo" do
+          save_work_with(embargo: Hyrax::Embargo.new(embargo_release_date: release_date, visibility_during_embargo: 'restricted',
+                                                     visibility_after_embargo: 'open'))
+          run_again(file_set)
+
+          expect(reloaded(file_set).visibility).to eq 'restricted'
+          expect(reloaded(file_set).embargo).to have_attributes(visibility_after_embargo: 'open')
+        end
+
+        it "takes its work's lease" do
+          work.lease = Hyrax.persister.save(resource: Hyrax::Lease.new(lease_expiration_date: release_date, visibility_during_lease: 'open',
+                                                                       visibility_after_lease: 'restricted'))
+          Hyrax::LeaseManager.apply_lease_for(resource: work)
+          work.permission_manager.acl.save
+          Hyrax.persister.save(resource: work)
+          run_again(file_set)
+
+          expect(reloaded(file_set).visibility).to eq 'open'
+          expect(reloaded(file_set).lease).to have_attributes(visibility_after_lease: 'restricted')
+        end
+      end
+    end
+
+    describe '.add_child_to_parent_work' do
+      include_context 'with the Valkyrie memory adapter'
+
+      let(:work) { Hyrax.persister.save(resource: WorkResource.new(title: ['parent'])) }
+      let(:file_set) { Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['first'])) }
+      let(:other_file_set) { Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['other'])) }
+
+      it 'returns the work as saved, not the copy passed in, when the child is already a member' do
+        stale = work.class.new(work.attributes)
+        saved = Hyrax.persister.save(resource: work.tap { |w| w.member_ids = [file_set.id, other_file_set.id] })
+
+        expect(described_class.add_child_to_parent_work(parent: stale, child: file_set).member_ids).to eq saved.member_ids
+      end
+
+      it 'makes a file set the representative and thumbnail of a work that has none' do
+        expect(described_class.add_child_to_parent_work(parent: work, child: file_set))
+          .to have_attributes(member_ids: [file_set.id], representative_id: file_set.id, thumbnail_id: file_set.id)
+      end
+
+      it "keeps the work's representative and thumbnail" do
+        described_class.add_child_to_parent_work(parent: work, child: file_set)
+
+        expect(described_class.add_child_to_parent_work(parent: work, child: other_file_set))
+          .to have_attributes(member_ids: [file_set.id, other_file_set.id], representative_id: file_set.id, thumbnail_id: file_set.id)
+      end
+
+      it 'does not make a child work the representative or thumbnail' do
+        child_work = Hyrax.persister.save(resource: WorkResource.new(title: ['child']))
+
+        expect(described_class.add_child_to_parent_work(parent: work, child: child_work))
+          .to have_attributes(member_ids: [child_work.id], representative_id: nil, thumbnail_id: nil)
+      end
+    end
+
     describe '#update_file_set' do
       let(:orig_file_set) do
         double(FileSet, bulkrax_identifier: 'fs-123', title: ["Custom File Set Title"], id: 'some-long-identifier')
@@ -324,6 +1050,7 @@ module Bulkrax
       before do
         stub_request(:head, %r{http://localhost:8986/rest/test.*}).to_return(status: 200, body: "", headers: {})
         stub_request(:get, %r{http://localhost:8986/rest/test.*}).to_return(status: 200, body: "", headers: {})
+        allow(valkyrie_object_factory).to receive(:assign_attributes_form_leaves_out)
       end
       it 'creates transactions for the file_set object' do
         allow(valkyrie_object_factory).to receive(:object).and_return(orig_file_set)
@@ -602,6 +1329,207 @@ module Bulkrax
             described_class.save!(resource: our_mock, user: create(:user))
             expect(our_mock).to have_received(:save!)
           end
+        end
+      end
+    end
+
+    describe '#delete' do
+      include_context 'with the Valkyrie memory adapter'
+
+      let(:user) { create(:user) }
+      let(:locked_ids) { [] }
+
+      # on_lock stands in for another job that saves the record just before this delete gets the lock
+      def delete_record(record, on_lock: ->(_id) {})
+        factory = described_class.new(attributes: {}, source_identifier_value: 'row-1', work_identifier: :bulkrax_identifier,
+                                      work_identifier_search_field: 'bulkrax_identifier_tesim', user: user, klass: record.class)
+        allow(factory).to receive(:find).and_return(record)
+        allow(factory).to receive(:acquire_lock_for) do |id, &block|
+          locked_ids << id
+          on_lock.call(id)
+          block.call
+        end
+        factory.delete(user)
+      end
+
+      # A copy, since the memory adapter hands out the stored record itself
+      def retitle(id)
+        record = Hyrax.query_service.find_by(id: id)
+        Hyrax.persister.save(resource: record.class.new(record.attributes.merge(title: ['changed meanwhile'])))
+      end
+
+      def reloaded(resource)
+        Hyrax.query_service.find_by(id: resource.id)
+      end
+
+      context "with a file set that is its work's thumbnail" do
+        let(:file_set) { Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['first'])) }
+        let(:other_file_set) { Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['other'])) }
+        let!(:work) do
+          Hyrax.persister.save(resource: WorkResource.new(title: ['parent'], member_ids: [file_set.id, other_file_set.id],
+                                                          thumbnail_id: file_set.id, representative_id: file_set.id))
+        end
+
+        before { delete_record(file_set, on_lock: ->(id) { retitle(id) }) }
+
+        it 'locks its work, and keeps a change another job saved to the work meanwhile' do
+          expect(locked_ids).to eq [work.id.to_s]
+          expect(reloaded(work).title).to eq ['changed meanwhile']
+        end
+
+        it 'deletes the file set' do
+          expect { reloaded(file_set) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError)
+        end
+
+        it 'removes it from the work and clears the thumbnail and representative' do
+          expect(reloaded(work)).to have_attributes(member_ids: [other_file_set.id], thumbnail_id: nil, representative_id: nil)
+        end
+
+        it 'publishes the updated work, so the work is reindexed' do
+          expect(Hyrax.publisher).to have_received(:publish)
+            .with('object.metadata.updated', hash_including(object: having_attributes(id: work.id, member_ids: [other_file_set.id])))
+        end
+      end
+
+      context 'with a collection that has a member work' do
+        let(:collection) { Hyrax.persister.save(resource: Hyrax::PcdmCollection.new(title: ['collection'])) }
+        let!(:work) { Hyrax.persister.save(resource: WorkResource.new(title: ['member'], member_of_collection_ids: [collection.id])) }
+
+        let!(:other_work) { Hyrax.persister.save(resource: WorkResource.new(title: ['other'], member_of_collection_ids: [collection.id])) }
+
+        before { delete_record(collection, on_lock: ->(id) { retitle(id) }) }
+
+        it 'locks each member work on its own, then the collection, and keeps a change another job saved to a member meanwhile' do
+          expect(locked_ids).to contain_exactly(work.id.to_s, other_work.id.to_s, collection.id.to_s)
+          expect(locked_ids.last).to eq collection.id.to_s
+          expect([reloaded(work), reloaded(other_work)].map(&:title)).to all(eq ['changed meanwhile'])
+        end
+
+        it 'publishes each updated member work, so it is reindexed' do
+          expect(Hyrax.publisher).to have_received(:publish)
+            .with('object.metadata.updated', hash_including(object: having_attributes(id: work.id, member_of_collection_ids: [])))
+        end
+
+        it 'deletes the collection' do
+          expect { reloaded(collection) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError)
+        end
+
+        it 'removes the collection from its member work' do
+          expect(reloaded(work).member_of_collection_ids).to be_empty
+        end
+      end
+
+      context 'with a collection whose member is deleted while the delete waits for its lock' do
+        let(:collection) { Hyrax.persister.save(resource: Hyrax::PcdmCollection.new(title: ['collection'])) }
+        let!(:work) { Hyrax.persister.save(resource: WorkResource.new(title: ['member'], member_of_collection_ids: [collection.id])) }
+
+        before { delete_record(collection, on_lock: ->(_id) { Hyrax.persister.delete(resource: work) }) }
+
+        it 'skips the member and deletes the collection' do
+          expect { reloaded(collection) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError)
+        end
+      end
+
+      context 'with a collection that has a child collection' do
+        let(:collection) { Hyrax.persister.save(resource: Hyrax::PcdmCollection.new(title: ['collection'])) }
+        let!(:child) { Hyrax.persister.save(resource: Hyrax::PcdmCollection.new(title: ['child'], member_of_collection_ids: [collection.id])) }
+
+        before { delete_record(collection) }
+
+        it 'publishes the child as an updated collection' do
+          expect(Hyrax.publisher).to have_received(:publish)
+            .with('collection.metadata.updated', hash_including(collection: having_attributes(id: child.id, member_of_collection_ids: [])))
+        end
+      end
+
+      context 'with a work that has a file set and a parent work' do
+        let(:file_set) { Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['first'])) }
+        let!(:work) { Hyrax.persister.save(resource: WorkResource.new(title: ['child'], member_ids: [file_set.id])) }
+        let!(:parent_work) { Hyrax.persister.save(resource: WorkResource.new(title: ['parent'], member_ids: [work.id])) }
+
+        before { delete_record(work, on_lock: ->(id) { retitle(id) }) }
+
+        it "locks the parent work, then the work, and keeps a change another job saved to the parent meanwhile; " \
+           "on Hyrax 4, whose work delete leaves file sets, it locks the work for its file set first" do
+          hyrax_deletes_file_sets = Hyrax::Transactions::Container['work_resource.destroy'].steps.include?('work_resource.delete_all_file_sets')
+          expect(locked_ids).to eq((hyrax_deletes_file_sets ? [] : [work.id.to_s]) + [parent_work.id.to_s, work.id.to_s])
+          expect(reloaded(parent_work).title).to eq ['changed meanwhile']
+        end
+
+        it 'removes the work from its parent and publishes the parent' do
+          expect(reloaded(parent_work).member_ids).to be_empty
+          expect(Hyrax.publisher).to have_received(:publish)
+            .with('object.metadata.updated', hash_including(object: having_attributes(id: parent_work.id, member_ids: [])))
+        end
+
+        it 'deletes the work and its file set' do
+          expect { reloaded(work) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError)
+          expect { reloaded(file_set) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError)
+        end
+      end
+
+      context 'with a work whose file set is also in another work' do
+        let(:file_set) { Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['shared'])) }
+        let!(:work) { Hyrax.persister.save(resource: WorkResource.new(title: ['deleted'], member_ids: [file_set.id])) }
+        let!(:other_work) { Hyrax.persister.save(resource: WorkResource.new(title: ['other'], member_ids: [file_set.id])) }
+
+        before do
+          # Hyrax after 5.3.1 deletes a work's file sets without unlinking them from other works; this suite runs released Hyrax
+          allow(Hyrax::Transactions::Container).to receive(:[]).and_call_original
+          allow(Hyrax::Transactions::Container).to receive(:[]).with('work_resource.delete_all_file_sets').and_return(
+            lambda do |resource, **|
+              Hyrax.custom_queries.find_child_file_sets(resource: resource).each { |child| Hyrax.persister.delete(resource: child) }
+              Dry::Monads::Success(resource)
+            end
+          )
+          delete_record(work)
+        end
+
+        it 'removes the deleted file set from the other work and publishes that work' do
+          expect(reloaded(other_work).member_ids).to be_empty
+          expect(Hyrax.publisher).to have_received(:publish)
+            .with('object.metadata.updated', hash_including(object: having_attributes(id: other_work.id, member_ids: [])))
+        end
+      end
+
+      context "when Hyrax's work and collection deletes have only their ACL and delete steps, as on Hyrax 4" do
+        let(:file_set) { Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['first'])) }
+        let!(:work) { Hyrax.persister.save(resource: WorkResource.new(title: ['work'], member_ids: [file_set.id])) }
+        let(:collection) { Hyrax.persister.save(resource: Hyrax::PcdmCollection.new(title: ['collection'])) }
+
+        before do
+          allow(Hyrax::Transactions::Container).to receive(:[]).and_call_original
+          %w[work_resource collection_resource].each do |type|
+            allow(Hyrax::Transactions::Container).to receive(:[]).with("#{type}.destroy")
+                                                                 .and_return(Hyrax::Transactions::Transaction.new(steps: ["#{type}.delete_acl", "#{type}.delete"]))
+          end
+        end
+
+        it 'deletes a work and its file sets' do
+          delete_record(work)
+
+          expect { reloaded(work) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError)
+          expect { reloaded(file_set) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError)
+        end
+
+        it 'deletes a collection' do
+          delete_record(collection)
+
+          expect { reloaded(collection) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError)
+        end
+      end
+
+      context 'with a file set in two works' do
+        let(:file_set) { Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['shared'])) }
+
+        before do
+          Hyrax.persister.save(resource: WorkResource.new(id: 'b-work', title: ['b'], member_ids: [file_set.id]))
+          Hyrax.persister.save(resource: WorkResource.new(id: 'a-work', title: ['a'], member_ids: [file_set.id]))
+          delete_record(file_set)
+        end
+
+        it 'locks a-work before b-work, though it finds b-work first' do
+          expect(locked_ids).to eq %w[a-work b-work]
         end
       end
     end

@@ -56,7 +56,7 @@ CsvParser.generate_template
         └── TemplateContext
               ├── CsvTemplate::MappingManager   - Field mapping resolution
               ├── CsvTemplate::FieldAnalyzer    - Schema introspection (cached per model)
-              ├── CsvTemplate::ModelLoader      - Loads model classes from Hyrax / constantize
+              ├── CsvTemplate::ModelLoader      - Loads model classes through FactoryClassFinder.resolve
               └── CsvTemplate::CsvBuilder       - Writes CSV file or string
                     ├── CsvTemplate::RowBuilder       - Creates header, explanation, and data rows
                     │     ├── CsvTemplate::ValueDeterminer    - Sample cell values
@@ -86,7 +86,11 @@ CsvParser.validate_csv
         │     ├── CsvRow::CircularReference
         │     ├── CsvRow::RequiredValues
         │     ├── CsvRow::ControlledVocabulary
-        │     └── CsvRow::FileReference
+        │     ├── CsvRow::FileReference
+        │     ├── CsvRow::DeleteRecord
+        │     ├── CsvRow::Visibility
+        │     ├── CsvRow::FileSetFiles
+        │     └── CsvRow::TrueFalseValues
         └── DidYouMean::SpellChecker        - Suggestions for unrecognized columns
 ```
 
@@ -129,15 +133,26 @@ Rows are `CSV::Row` objects with symbol-keyed headers. Field access uses the sym
 | `app/validators/bulkrax/csv_row/missing_source_identifier.rb` | `missing_source_identifier` | error |
 | `app/validators/bulkrax/csv_row/duplicate_identifier.rb` | `duplicate_source_identifier` | error |
 | `app/validators/bulkrax/csv_row/duplicate_identifier.rb` | `existing_source_identifier` | warning |
+| `app/validators/bulkrax/csv_row/duplicate_identifier.rb` | `remove_and_rerun_record` | warning |
 | `app/validators/bulkrax/csv_row/duplicate_identifier.rb` | `existing_record_model_mismatch` | error |
 | `app/validators/bulkrax/csv_row/duplicate_identifier.rb` | `existing_record_id_not_found` | error |
+| `app/validators/bulkrax/csv_row/delete_record.rb` | `delete_record` | warning |
+| `app/validators/bulkrax/csv_row/delete_record.rb` | `delete_record_not_found` | error |
 | `app/validators/bulkrax/csv_row/parent_reference.rb` | `invalid_parent_reference` | error |
 | `app/validators/bulkrax/csv_row/child_reference.rb` | `invalid_child_reference` | error |
+| `app/validators/bulkrax/csv_row/parent_reference.rb`, `child_reference.rb` | `deleted_record_reference` | error |
 | `app/validators/bulkrax/csv_row/circular_reference.rb` | `circular_reference` | error |
 | `app/validators/bulkrax/csv_row/required_values.rb` | `missing_required_value` | error |
 | `app/validators/bulkrax/csv_row/required_values.rb` | `default_work_type_used` | warning |
 | `app/validators/bulkrax/csv_row/controlled_vocabulary.rb` | `invalid_controlled_value` | error |
 | `app/validators/bulkrax/csv_row/file_reference.rb` | `missing_file_reference` | error |
+| `app/validators/bulkrax/csv_row/visibility.rb` | `unknown_visibility` | error |
+| `app/validators/bulkrax/csv_row/visibility.rb` | `unknown_visibility_during_embargo`, `unknown_visibility_during_lease` | error |
+| `app/validators/bulkrax/csv_row/visibility.rb` | `past_embargo_date`, `past_lease_date` | error |
+| `app/validators/bulkrax/csv_row/visibility.rb` | `invalid_embargo_date`, `invalid_lease_date` | error |
+| `app/validators/bulkrax/csv_row/visibility.rb` | `unknown_collection_visibility` | error |
+| `app/validators/bulkrax/csv_row/file_set_files.rb` | `more_than_one_file` | error |
+| `app/validators/bulkrax/csv_row/true_false_values.rb` | `invalid_true_false` | error |
 
 ### Related Files
 
@@ -166,7 +181,11 @@ Bulkrax.csv_row_validators
 #   Bulkrax::CsvRow::CircularReference,
 #   Bulkrax::CsvRow::RequiredValues,
 #   Bulkrax::CsvRow::ControlledVocabulary,
-#   Bulkrax::CsvRow::FileReference
+#   Bulkrax::CsvRow::FileReference,
+#   Bulkrax::CsvRow::DeleteRecord,
+#   Bulkrax::CsvRow::Visibility,
+#   Bulkrax::CsvRow::FileSetFiles,
+#   Bulkrax::CsvRow::TrueFalseValues
 # ]
 ```
 
@@ -195,7 +214,7 @@ Each validator receives:
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `record` | Hash | Parsed row with `:source_identifier`, `:model`, `:parent`, `:children`, `:file` (the cell under the first file alias), `:file_values` (every file cell, numbered columns included), `:raw_row` |
+| `record` | Hash | Parsed row with `:source_identifier`, `:model`, `:parent`, `:children`, `:file` (the cell under the first file alias), `:file_values` (every file cell, numbered columns included), `:deleting` (the row's `delete` cell is true, as import reads it with `Bulkrax::TrueFalse`), `:rerunning` (the same for `remove_and_rerun`), `:raw_row` |
 | `row_number` | Integer | 1-indexed row number (accounting for header row) |
 | `context` | Hash | Shared validation context |
 
@@ -209,7 +228,8 @@ Context keys available to validators:
 | `:field_metadata` | Hash | Per-model required and controlled vocab fields |
 | `:mapping_manager` | `CsvTemplate::MappingManager` | Field mapping resolver |
 | `:zip_plan` | `ZipPlacementPlanner::Plan`, nil | Paths that will exist under `files/` after extraction; nil when no ZIP was uploaded |
-| `:find_existing_record` | Lambda, nil | Called with a `record`; returns nil when the import would create a record, else `{ field:, value: }` naming the column that matched (`field` is nil for the source identifier), plus `missing: true` for an id that names no record, or `existing_model:` and `model:` for a record of another model. Uses the importer's own lookup, `ObjectFactoryInterface.find_for_import` |
+| `:find_existing_record` | Lambda, nil | Called with a `record`; returns nil when the import would create a record, else `{ field:, value:, record_id: }` naming the column that matched (`field` is nil for the source identifier) and the record's repository id, plus `missing: true` for an id that names no record, or `existing_model:` and `model:` for a record of another model; or `{ lookup_failed: true }` when the repository could not be searched, which says nothing about the record. Uses the importer's own lookup, `ObjectFactoryInterface.find_for_import` |
+| `:deleted_ids` | Set | Source identifiers and ids of the rows this import deletes, and the repository id of each record a delete row matched. Import writes no relationship to them, so a reference to one is an error |
 
 ### Error Hash Structure
 
@@ -251,13 +271,13 @@ analyzer.find_or_create_field_list_for(model_name: 'GenericWork')
 
 ### ModelLoader
 
-Loads model classes by name. Supports both `resource_class_resolver` (Valkyrie) and `constantize` (ActiveFedora). When `models` is empty or `'all'`, loads all models from `Hyrax.config.curation_concerns`.
+Loads the template's models by name, keeping each name `FactoryClassFinder.resolve` turns into a class, so the template uses the class import creates for that name. `determine_klass_for` is deprecated; call `FactoryClassFinder.resolve` instead. When `models` is empty or `'all'`, loads every model in `Hyrax.config.curation_concerns` plus the collection and file set models.
 
 ```ruby
 loader = CsvTemplate::ModelLoader.new(['GenericWork', 'Collection'])
 loader.models  # => ['GenericWork', 'Collection']
 
-CsvTemplate::ModelLoader.determine_klass_for('GenericWork')  # => GenericWork (class)
+FactoryClassFinder.resolve('GenericWork')  # => GenericWork (class)
 ```
 
 ### ColumnBuilder

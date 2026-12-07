@@ -123,6 +123,288 @@ RSpec.describe Bulkrax::CsvParser do
       end
     end
 
+    context 'with a sheet that only deletes' do
+      let(:csv_content) do
+        <<~CSV
+          source_identifier,model,delete
+          work1,GenericWork,true
+        CSV
+      end
+
+      it 'does not require the metadata columns of the models it deletes' do
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import).and_return(double(id: 'rec-1'))
+        allow(described_class).to receive(:build_validation_field_metadata).and_return(
+          'GenericWork' => { properties: %w[source_identifier title model], required_terms: %w[source_identifier title], controlled_vocab_terms: [] }
+        )
+        result = described_class.validate_csv(csv_file: csv_file)
+        expect(result[:missingRequired]).to be_empty
+        expect(result[:isValid]).to be true
+      end
+    end
+
+    context 'with a row related by repository id to a row deleted by its source identifier' do
+      let(:csv_content) do
+        <<~CSV
+          source_identifier,title,model,delete,parents
+          work1,W1,GenericWork,true,
+          work2,W2,GenericWork,,rec-7
+        CSV
+      end
+
+      it 'reports the relationship' do
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import).and_return(nil)
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import).with(hash_including(source_identifier: 'work1')).and_return(double(id: 'rec-7'))
+        result = described_class.validate_csv(csv_file: csv_file)
+        expect(result[:rowErrors]).to include(a_hash_including(row: 3, category: 'deleted_record_reference', value: 'rec-7'))
+      end
+    end
+
+    context 'with rows related to a row this import deletes' do
+      let(:csv_content) do
+        <<~CSV
+          source_identifier,title,model,id,delete,parents
+          work1,W1,GenericWork,rec-1,true,
+          work2,W2,GenericWork,,,work1
+          work3,W3,GenericWork,,,rec-1
+        CSV
+      end
+
+      it 'reports each relationship, by source identifier or id' do
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import).and_return(nil)
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import).with(hash_including(id: 'rec-1')).and_return(double(id: 'rec-1'))
+        result = described_class.validate_csv(csv_file: csv_file)
+        expect(result[:rowErrors]).to include(a_hash_including(row: 3, category: 'deleted_record_reference', value: 'work1'),
+                                              a_hash_including(row: 4, category: 'deleted_record_reference', value: 'rec-1'))
+        expect(result[:works].select { |w| %w[work2 work3].include?(w[:id]) }.flat_map { |w| w.values_at(:parentIds, :existingParentIds) })
+          .to all(be_empty)
+      end
+    end
+
+    context 'with rows that have an id but no source identifier' do
+      let(:csv_content) do
+        <<~CSV
+          source_identifier,id,title,model,children
+          ,rec-1,W1,GenericWork,rec-2
+          ,rec-2,W2,GenericWork,
+        CSV
+      end
+
+      it "identifies each row by its id, so other rows can refer to it" do
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import).and_return(nil)
+        result = described_class.validate_csv(csv_file: csv_file)
+        expect(result[:rowErrors].map { |error| error[:category] })
+          .not_to include('missing_source_identifier', 'duplicate_source_identifier', 'invalid_child_reference')
+      end
+    end
+
+    context 'without a source_identifier column, when every row has an id' do
+      let(:csv_content) do
+        <<~CSV
+          id,title,model
+          rec-1,W1,GenericWork
+          rec-2,W2,GenericWork
+        CSV
+      end
+
+      it 'does not ask for the column, since each row is identified by its id' do
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import).and_return(nil)
+        result = described_class.validate_csv(csv_file: csv_file)
+        expect(result[:missingRequired]).not_to include(a_hash_including(field: 'source_identifier'))
+      end
+
+      it 'counts the ids toward a required property the source identifier fills' do
+        source_field = Bulkrax::FieldResolver.fields_for_header(Bulkrax::CsvTemplate::MappingManager.new.mappings, 'source_identifier').first
+        allow_any_instance_of(Bulkrax::CsvTemplate::SchemaAnalyzer).to receive(:required_terms).and_return([source_field]) # rubocop:disable RSpec/AnyInstance
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import).and_return(nil)
+        result = described_class.validate_csv(csv_file: csv_file)
+        expect(result[:missingRequired]).to be_empty
+      end
+    end
+
+    context 'with an export from another repository' do
+      let(:csv_content) do
+        <<~CSV
+          source_identifier,id,title,model,parents,children
+          col1,old-c,Collection,Collection,,old-w
+          work1,old-w,Work,GenericWork,old-c,
+          ,old-w2,Child work,GenericWork,old-w,
+        CSV
+      end
+
+      before do
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import) do |id:, **|
+          raise Bulkrax::ObjectFactoryInterface::ObjectNotFoundError if id.present?
+        end
+      end
+
+      it 'reports ids that name no record in this repository' do
+        result = described_class.validate_csv(csv_file: csv_file)
+        expect(result[:rowErrors]).to include(a_hash_including(row: 2, category: 'existing_record_id_not_found'))
+      end
+
+      context 'when the rows are created as new records' do
+        let(:result) { described_class.validate_csv(csv_file: csv_file, create_new_records: true) }
+
+        it 'creates every row, and resolves relationships by the ids of other rows' do
+          expect(result[:rowErrors].map { |error| error[:category] })
+            .not_to include('existing_record_id_not_found', 'invalid_parent_reference', 'invalid_child_reference')
+        end
+
+        context 'when two rows share an id' do
+          let(:csv_content) do
+            <<~CSV
+              source_identifier,id,title,model,parents
+              work-a,old-1,A,GenericWork,
+              work-b,old-1,B,GenericWork,
+              child,old-c,C,GenericWork,old-1
+            CSV
+          end
+
+          it 'reports a reference to that id, which names no one row' do
+            expect(result[:rowErrors]).to include(a_hash_including(row: 4, category: 'invalid_parent_reference', value: 'old-1'))
+          end
+        end
+
+        context "when a row's source identifier is another row's id" do
+          let(:csv_content) do
+            <<~CSV
+              source_identifier,id,title,model,parents
+              old-b,old-a,A,GenericWork,
+              work-b,old-b,B,GenericWork,
+              child,old-c,C,GenericWork,old-b
+            CSV
+          end
+
+          it 'reads a reference to it as that row, not the row with that id' do
+            parents = result[:works].to_h { |item| [item[:id], item[:parentIds]] }
+            expect(parents['child']).to eq(['old-b'])
+          end
+        end
+
+        it 'places each row under the row its relationship names' do
+          parents = (result[:collections] + result[:works]).to_h { |item| [item[:id], item[:parentIds]] }
+          expect(parents).to include('work1' => ['col1'], 'old-w2' => ['work1'])
+        end
+      end
+    end
+
+    context 'with true/false cells' do
+      let(:csv_content) do
+        <<~CSV
+          source_identifier,title,model,hide_from_catalog_search,delete
+          work1,W1,GenericWork,No,No
+          work2,W2,GenericWork,maybe,
+        CSV
+      end
+
+      before do
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import).and_return(nil)
+        allow(Bulkrax.object_factory).to receive(:true_false_fields).and_return(['hide_from_catalog_search'])
+      end
+
+      it 'reads "No" in delete as not deleting, and reports a value that is neither true nor false' do
+        result = described_class.validate_csv(csv_file: csv_file)
+        expect(result[:works].map { |work| work[:deleting] }).to eq([false, false])
+        expect(result[:rowErrors]).to contain_exactly(a_hash_including(row: 3, category: 'invalid_true_false', column: 'hide_from_catalog_search', value: 'maybe'))
+      end
+    end
+
+    context 'with delete rows' do
+      let(:csv_content) do
+        <<~CSV
+          source_identifier,title,model,delete,remove_and_rerun
+          work1,Test Work 1,GenericWork,true,
+          work2,Test Work 2,GenericWork,true,
+          work3,Test Work 3,GenericWork,,
+        CSV
+      end
+
+      before do
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import)
+          .and_return(nil)
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import)
+          .with(hash_including(source_identifier: 'work1')).and_return(double(id: 'rec-1'))
+      end
+
+      it 'accepts the delete and remove_and_rerun columns' do
+        result = described_class.validate_csv(csv_file: csv_file)
+        expect(result[:unrecognized].keys).not_to include('delete', 'remove_and_rerun')
+      end
+
+      it 'warns about the record it deletes and blocks the row with nothing to delete' do
+        result = described_class.validate_csv(csv_file: csv_file)
+        expect(result[:rowErrors]).to include(a_hash_including(row: 2, category: 'delete_record', severity: 'warning'),
+                                              a_hash_including(row: 3, category: 'delete_record_not_found', severity: 'error'))
+        expect(result[:rowErrors]).not_to include(a_hash_including(category: 'existing_source_identifier'))
+        expect(result[:isValid]).to be false
+      end
+
+      it 'counts only the delete rows that match a record, and marks every delete row in the tree' do
+        result = described_class.validate_csv(csv_file: csv_file)
+        expect(result[:deletionCount]).to eq(1)
+        expect(result[:works].map { |w| w[:deleting] }).to eq([true, true, false])
+      end
+
+      it 'counts a delete row whose lookup failed, since the import still deletes it' do
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import)
+          .with(hash_including(source_identifier: 'work1')).and_raise(StandardError, 'Solr is down')
+
+        expect(described_class.validate_csv(csv_file: csv_file)[:deletionCount]).to eq(1)
+      end
+
+      it 'counts every delete row when the app does not run DeleteRecord' do
+        allow(Bulkrax).to receive(:csv_row_validators).and_return(Bulkrax.csv_row_validators - [Bulkrax::CsvRow::DeleteRecord])
+
+        expect(described_class.validate_csv(csv_file: csv_file)[:deletionCount]).to eq(2)
+      end
+    end
+
+    context 'with delete rows the import fails' do
+      let(:csv_content) do
+        <<~CSV
+          source_identifier,title,model,id,delete
+          work1,W1,GenericWork,,true
+          work2,W2,GenericWork,rec-2,true
+          work3,W3,GenericWork,rec-3,
+          work4,W4,GenericWork,,true
+        CSV
+      end
+
+      before do
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import).and_return(double(id: 'rec-4'))
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import).with(hash_including(source_identifier: 'work1'))
+                                                                          .and_raise(Bulkrax::ObjectFactoryInterface::ModelMismatchError.new(identifier: 'work1', existing_model: 'Image', model: 'GenericWork'))
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import).with(hash_including(id: 'rec-2'))
+                                                                          .and_raise(Bulkrax::ObjectFactoryInterface::ObjectNotFoundError)
+        allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import).with(hash_including(id: 'rec-3'))
+                                                                          .and_raise(Bulkrax::ObjectFactoryInterface::ObjectNotFoundError)
+      end
+
+      it 'counts neither a record of another model nor an id that names no record' do
+        result = described_class.validate_csv(csv_file: csv_file)
+        expect(result[:rowErrors]).to include(a_hash_including(row: 2, category: 'existing_record_model_mismatch'),
+                                              a_hash_including(row: 3, category: 'existing_record_id_not_found'),
+                                              a_hash_including(row: 4, category: 'existing_record_id_not_found'))
+        expect(result[:deletionCount]).to eq(1)
+      end
+
+      context 'when two delete rows share a source identifier' do
+        let(:csv_content) do
+          <<~CSV
+            source_identifier,title,model,delete
+            work4,W4,GenericWork,true
+            work4,W4,GenericWork,true
+          CSV
+        end
+
+        it 'counts the record once' do
+          result = described_class.validate_csv(csv_file: csv_file)
+          expect(result[:rowErrors]).to include(a_hash_including(row: 3, category: 'duplicate_source_identifier'))
+          expect(result[:deletionCount]).to eq(1)
+        end
+      end
+    end
+
     it 'extracts headers from CSV' do
       result = described_class.validate_csv(csv_file: csv_file, zip_file: zip_file)
       expect(result[:headers]).to include('source_identifier', 'title', 'creator', 'model', 'parents', 'file', 'description')

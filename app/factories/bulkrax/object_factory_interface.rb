@@ -49,8 +49,10 @@ module Bulkrax
     end
 
     ##
-    # @note This does not save either object.  We need to do that in another
-    #       loop.  Why?  Because we might be adding many items to the parent.
+    # Adds the child to the parent work's members, unless it is one already.
+    #
+    # @return [Object] the parent work, which the relationship job saves after
+    #         adding all of its children
     def self.add_child_to_parent_work(parent:, child:)
       raise NotImplementedError, "#{self}.#{__method__}"
     end
@@ -134,6 +136,61 @@ module Bulkrax
     # @return [Array<String>]
     def self.export_properties
       raise NotImplementedError, "#{self}.#{__method__}"
+    end
+
+    ##
+    # @param values [Object] a property's values, as the record returns them
+    # @return [Object] the values, as a plain list when the record returns a
+    #         list type of its own
+    def self.export_values(values)
+      values
+    end
+
+    ##
+    # @param value [Object] one of a property's values
+    # @return [Object] the value as written to an export, such as a URI string
+    #         for a linked resource
+    def self.export_value(value)
+      value
+    end
+
+    ##
+    # @return [Boolean] true when a new file set whose row names no visibility
+    #         takes its work's visibility, embargo and lease; false when it takes
+    #         the importer's visibility
+    def self.file_sets_take_work_visibility?
+      false
+    end
+
+    ##
+    # @param file_set [Object]
+    # @return [Array] the works that hold the file set
+    def self.works_holding(file_set:)
+      raise NotImplementedError, "#{self}.#{__method__}"
+    end
+
+    ##
+    # @param attributes [Hash] a row's visibility, embargo and lease values
+    # @param model [String] the row's model
+    # @return [Symbol, nil] what in them would fail the row's import, such as
+    #         :past_embargo_date; nil when they would import
+    def self.visibility_problem(attributes, model:) # rubocop:disable Lint/UnusedMethodArgument
+      nil
+    end
+
+    ##
+    # @param klass [Class] a model
+    # @return [Array<String>] the fields whose cells import reads as true or false (Bulkrax::TrueFalse)
+    def self.true_false_fields(klass:, admin_set_id: nil) # rubocop:disable Lint/UnusedMethodArgument
+      []
+    end
+
+    ##
+    # @param file_count [Integer] the files a file set row lists
+    # @return [Symbol, nil] :more_than_one_file when the row's import would fail
+    #         for listing more than one; nil otherwise
+    def self.file_set_row_problem(file_count:) # rubocop:disable Lint/UnusedMethodArgument
+      nil
     end
 
     ##
@@ -258,6 +315,23 @@ module Bulkrax
       raise NotImplementedError, "#{self}.#{__method__}"
     end
     # rubocop:enable Metrics/ParameterLists
+
+    ##
+    # @param resource [Object] a work, collection or file set
+    # @return [Hash{String => String}] its visibility, and its embargo or lease while one is in force,
+    #   under the column names import reads. An ended embargo or lease is left out, since import
+    #   rejects a release date in the past; one that Hyrax has not yet released gives its after visibility.
+    def self.visibility_values(resource:)
+      raise NotImplementedError, "#{self}.#{__method__}"
+    end
+
+    def self.policy_columns(policy, during:, date:, after:)
+      { 'visibility' => policy.to_s,
+        "visibility_during_#{policy}" => during,
+        "#{policy == :embargo ? 'embargo_release' : 'lease_expiration'}_date" => date.to_date.iso8601,
+        "visibility_after_#{policy}" => after }
+    end
+    private_class_method :policy_columns
 
     ##
     # @return [String] the name of the model class for the given resource/object.

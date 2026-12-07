@@ -23,6 +23,60 @@ module Bulkrax
       Bulkrax::SplitPatternCoercion.coerce(split_value) || Bulkrax.multi_value_element_split_on
     end
 
+    def create_objects(types_array = nil)
+      record_deleted_identifiers(types_array)
+      record_row_ids
+      super
+    rescue StandardError => e
+      set_status_info(e)
+    end
+
+    # Each row's import job skips a relationship to a row this import deletes
+    # (ImportBehavior#parent_jobs), even one whose own job has not run yet, so
+    # the identifiers are saved before any job is queued.
+    def record_deleted_identifiers(types_array = nil)
+      types = (types_array || %w[collection work file_set]) - ['relationship']
+      return if types.empty?
+
+      deleted = queued_records(types).select { |record| record_deleted?(record) }
+      mapping = deleted.empty? ? {} : importerexporter.mapping || {}
+      identifiers = deleted.flat_map { |record| [record[source_identifier], Bulkrax::FieldResolver.row_value(record.to_h.transform_keys(&:to_s), mapping, 'id')&.last] }
+                           .map { |value| value.to_s.strip }.reject(&:empty?)
+      fields = importerexporter.parser_fields
+      # Each record type may be submitted separately; keep the run's earlier ones.
+      earlier = fields['deleted_identifiers_run_id'] == current_run.id ? Array(fields['deleted_identifiers']) : []
+      fields['deleted_identifiers'] = (earlier + identifiers).uniq
+      fields['deleted_identifiers_run_id'] = current_run.id
+      importerexporter.save
+    end
+
+    # A relationship that names another row by its id finds that row's entry through these
+    # (DynamicRecordLookup#find_record), so they are saved before any job is queued.
+    def record_row_ids
+      # Built first: reading the records saves the importer, which replaces parser_fields
+      row_ids = row_ids_by_id if create_new_records?
+      # Added to, not replaced: an id from the other site always names the same row, and a corrected
+      # file or an earlier run may have brought rows this file lacks
+      row_ids = (importerexporter.parser_fields['row_ids'] || {}).merge(row_ids).except(*taken_identifiers(row_ids)) if row_ids
+      importerexporter.parser_fields['row_ids'] = row_ids
+      importerexporter.save
+    end
+
+    # An Existing Entries run submits entries as imports and deletes nothing.
+    def rebuild_entries(types_array = nil)
+      importerexporter.parser_fields['deleted_identifiers'] = []
+      record_row_ids
+      super
+    end
+
+    # The rows #create_objects queues: those with a source identifier, or one
+    # Bulkrax fills in, up to the import limit.
+    def queued_records(types)
+      fills_in = Bulkrax.fill_in_blank_source_identifiers.present?
+      queued = types.flat_map { |type| send(type.pluralize) }.select { |record| record[source_identifier].present? || fills_in }
+      limit.nil? || limit.zero? ? queued : queued.first(limit)
+    end
+
     def records(_opts = {})
       return @records if @records.present?
 
@@ -32,8 +86,42 @@ module Bulkrax
         importer.save
       end
 
-      @records = csv_data.map { |record_data| entry_class.data_for_entry(record_data, nil, self) }
+      @records = csv_data.map { |record_data| identify_by_id(entry_class.data_for_entry(record_data, nil, self)) }
       @records
+    end
+
+    # A source identifier names its own row, even when an earlier file used it as an id,
+    # and an id this file's rows share names none, even when an earlier file saved it
+    def taken_identifiers(row_ids)
+      shared = row_id_pairs.map(&:first).tally.select { |_id, count| count > 1 }.keys
+      records.map { |record| record[source_identifier] } + shared +
+        importerexporter.entries.where(identifier: (importerexporter.parser_fields['row_ids'] || {}).keys + row_ids.keys).pluck(:identifier)
+    end
+
+    def row_ids_by_id
+      self.class.row_ids_from(row_id_pairs)
+    end
+
+    # Each row's id and source identifier
+    def row_id_pairs
+      mapping = importerexporter.mapping || {}
+      records.map { |record| [Bulkrax::FieldResolver.row_value(record.to_h.transform_keys(&:to_s), mapping, 'id')&.last, record[source_identifier]] }
+    end
+
+    # @param ids [Array<Array(String, String)>] each row's id and source identifier
+    # @return [Hash{String => String}] the source identifier of the row each id names. A source identifier
+    #   names its own row even when it is also another row's id, and an id that rows share names none.
+    def self.row_ids_from(ids)
+      source_identifiers = ids.map(&:last).to_set
+      shared = ids.map(&:first).tally.select { |_id, count| count > 1 }.keys.to_set
+      ids.each_with_object({}) do |(id, identifier), row_ids|
+        row_ids[id] = identifier if id && identifier.present? && !source_identifiers.include?(id) && !shared.include?(id)
+      end
+    end
+
+    def identify_by_id(record)
+      record[source_identifier] = entry_class.source_identifier_for(record.transform_keys(&:to_s), record[source_identifier], importerexporter.mapping)
+      record
     end
 
     def build_records
@@ -112,9 +200,13 @@ module Bulkrax
     end
 
     def valid_import?
-      compressed_record = records.flat_map(&:to_a).partition { |_, v| !v }.flatten(1).to_h
-      error_alert = "Missing at least one required element, missing element(s) are: #{missing_elements(compressed_record).join(', ')}"
-      raise StandardError, error_alert unless required_elements?(compressed_record)
+      # A row that only deletes needs no metadata: its record is never built.
+      kept = records.reject { |record| record_deleted?(record) }
+      if kept.any?
+        compressed_record = kept.flat_map(&:to_a).partition { |_, v| !v }.flatten(1).to_h
+        error_alert = "Missing at least one required element, missing element(s) are: #{missing_elements(compressed_record).join(', ')}"
+        raise StandardError, error_alert unless required_elements?(compressed_record)
+      end
 
       file_paths.is_a?(Array)
     rescue StandardError => e
@@ -320,16 +412,14 @@ module Bulkrax
       end
 
       file_sets.each do |fs|
-        path = File.join(exporter_export_path, folder_count, 'files')
-        FileUtils.mkdir_p(path) unless File.exist? path
-
         original_file = Bulkrax.object_factory.original_file(fileset: fs)
         next if original_file.blank?
-        file = filename(fs)
+        file_path = File.join(exporter_export_path, folder_count, 'files', filename(fs))
+        FileUtils.mkdir_p(File.dirname(file_path))
 
         io = original_file.respond_to?(:uri) ? open(original_file.uri) : original_file.file.io
 
-        File.open(File.join(path, file), 'wb') do |f|
+        File.open(file_path, 'wb') do |f|
           f.write(io.read)
           f.close
         end
@@ -419,7 +509,7 @@ module Bulkrax
 
       @file_paths ||= records.map do |r|
         raw_values = r.select { |key, _| Bulkrax::FieldResolver.header_for_any?(key, file_headers) }.values.reject(&:blank?)
-        next if raw_values.empty?
+        next if raw_values.empty? || record_deleted?(r)
         raise StandardError, "Record references local files but no files directory could be resolved from the import path" if files_dir.nil?
 
         raw_values.flat_map { |v| v.split(split_pattern) }.map(&:strip).reject(&:empty?).map { |f| existing_file_path(files_dir, f) }
@@ -598,7 +688,7 @@ module Bulkrax
     # {#unzip_with_primary_csv}). Any non-primary CSVs live under `files/`
     # and are treated as attachments, so a shallow glob suffices.
     def real_import_file_path
-      return Dir["#{importer_unzip_path}/*.csv"].first if file? && zip?
+      return Dir["#{unzipped_path}/*.csv"].first if file? && zip?
       parser_fields['import_file_path']
     end
   end

@@ -66,6 +66,10 @@ module Bulkrax
       end
 
       parser.remove_spaces_from_filenames if parser.respond_to?(:remove_spaces_from_filenames)
+    rescue StandardError
+      # An entry rerun reads the newest run folder with files in it (Importer#unzipped_path), so a failed unzip leaves none
+      FileUtils.rm_rf(parser.importer_unzip_path)
+      raise
     end
 
     def reset_unzip_path(parser)

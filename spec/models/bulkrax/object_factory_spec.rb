@@ -54,6 +54,147 @@ module Bulkrax
       end
     end
 
+    describe '#delete' do
+      let(:file_set) { double('file set', delete: true) }
+      let(:other_file_set) { double('other file set') }
+      let(:parent) { double('parent', ordered_members: [file_set, other_file_set], 'ordered_members=': nil, save: true) }
+      let(:factory) do
+        described_class.new(attributes: {}, source_identifier_value: 'fs-1', work_identifier: :source,
+                            work_identifier_search_field: 'source_sim', klass: Bulkrax.file_model_class)
+      end
+
+      before do
+        allow(file_set).to receive(:parent).and_return(parent)
+        allow(factory).to receive(:find).and_return(file_set)
+        factory.delete(nil)
+      end
+
+      it "removes a file set from its work's ordered members and saves the work" do
+        expect(parent).to have_received(:ordered_members=).with([other_file_set])
+        expect(parent).to have_received(:save)
+      end
+
+      it 'deletes the file set' do
+        expect(file_set).to have_received(:delete).with(eradicate: true)
+      end
+    end
+
+    describe '#update_file_set' do
+      let(:work) { double('work', id: 'work-1') }
+      let(:holders) { [] }
+      let(:file_set) { double('file set', id: 'fs-id', attributes: {}, in_works: holders, changed?: false, save!: true) }
+      let(:actor) { instance_double(Hyrax::Actors::FileSetActor, update_metadata: true, attach_to_work: true) }
+      let(:row) { { 'parents' => ['work-1'] } }
+      let(:factory) do
+        described_class.new(attributes: row, source_identifier_value: 'fs-1', work_identifier: :source, work_identifier_search_field: 'source_sim',
+                            related_parents_parsed_mapping: 'parents', klass: Bulkrax.file_model_class)
+      end
+
+      before do
+        factory.instance_variable_set(:@object, file_set)
+        allow(factory).to receive(:find_record).with('work-1', anything).and_return([nil, work])
+        allow(Hyrax::Actors::FileSetActor).to receive(:new).and_return(actor)
+        allow(actor).to receive(:attach_to_work) { allow(file_set).to receive(:in_works).and_return([work]) }
+        allow(factory).to receive(:acquire_lock_for) { |&block| block.call }
+      end
+
+      it "attaches a file set no work holds to the row's work, as the row stopped before attaching it" do
+        factory.send(:update_file_set, {})
+
+        expect(actor).to have_received(:attach_to_work).with(work, {})
+      end
+
+      it "saves the work's visibility, which attaching gives the file set" do
+        allow(actor).to receive(:attach_to_work) do
+          allow(file_set).to receive_messages(in_works: [work], changed?: true)
+        end
+
+        factory.send(:update_file_set, {})
+
+        expect(file_set).to have_received(:save!)
+      end
+
+      it 'attaches nothing when another run of the row attached it while this one waited for the lock' do
+        allow(factory).to receive(:acquire_lock_for) do |&block|
+          allow(file_set).to receive(:in_works).and_return([work])
+          block.call
+        end
+
+        factory.send(:update_file_set, {})
+
+        expect(actor).not_to have_received(:attach_to_work)
+      end
+
+      it "fails the row when the work's save did not keep the file set" do
+        allow(actor).to receive(:attach_to_work)
+
+        expect { factory.send(:update_file_set, {}) }
+          .to raise_error(StandardError, 'fs-1: could not attach this file set to work-1')
+      end
+
+      context 'when its work already holds it' do
+        let(:holders) { [work] }
+
+        it 'attaches nothing' do
+          factory.send(:update_file_set, {})
+
+          expect(actor).not_to have_received(:attach_to_work)
+        end
+      end
+
+      context 'when another work holds it' do
+        let(:holders) { [double('other work', id: 'work-2')] }
+
+        it 'fails the row, moving nothing' do
+          expect { factory.send(:update_file_set, {}) }
+            .to raise_error(StandardError, "fs-1: this file set belongs to work-2; a file set can't belong to more than one work")
+          expect(actor).not_to have_received(:attach_to_work)
+        end
+
+        it "fails the row before updating the file set's metadata" do
+          expect { factory.send(:update_file_set, {}) }.to raise_error(StandardError, /can't belong to more than one work/)
+          expect(actor).not_to have_received(:update_metadata)
+        end
+
+        it "fails the row before importing a replacement for the file set's file" do
+          allow(ImportUrlJob).to receive(:perform_now)
+          allow(actor).to receive(:file_set).and_return(file_set)
+          allow(file_set).to receive_messages('label=': nil, 'import_url=': nil)
+
+          expect { factory.send(:update_file_set, { 'remote_files' => [{ 'url' => 'https://example.com/f.png', 'file_name' => 'f.png' }] }) }
+            .to raise_error(StandardError, /can't belong to more than one work/)
+          expect(ImportUrlJob).not_to have_received(:perform_now)
+        end
+      end
+
+      context 'when the row names no parent' do
+        let(:row) { {} }
+
+        it 'attaches nothing' do
+          factory.send(:update_file_set, {})
+
+          expect(actor).not_to have_received(:attach_to_work)
+        end
+      end
+    end
+
+    describe '.add_child_to_parent_work' do
+      let(:child) { double('child') }
+      let(:parent) { double('parent', ordered_members: []) }
+
+      it 'adds the child and returns the work' do
+        expect(described_class.add_child_to_parent_work(parent: parent, child: child)).to eq parent
+        expect(parent.ordered_members).to eq [child]
+      end
+
+      it 'returns the work, adding nothing, when the child is already a member' do
+        parent.ordered_members << child
+
+        expect(described_class.add_child_to_parent_work(parent: parent, child: child)).to eq parent
+        expect(parent.ordered_members).to eq [child]
+      end
+    end
+
     describe '.file_sets_for' do
       it "returns a work's file sets" do
         file_sets = [double('file set')]
@@ -66,6 +207,67 @@ module Bulkrax
         collection = double('collection')
 
         expect(described_class.file_sets_for(resource: collection)).to eq([])
+      end
+    end
+
+    describe '.visibility_values' do
+      include ActiveSupport::Testing::TimeHelpers
+
+      it 'is the visibility of a record without an embargo or lease' do
+        expect(described_class.visibility_values(resource: Work.new(visibility: 'authenticated'))).to eq('visibility' => 'authenticated')
+      end
+
+      it 'is the embargo while one is in force' do
+        work = Work.new
+        work.apply_embargo(Date.parse('2099-01-02'), 'restricted', 'open')
+
+        expect(described_class.visibility_values(resource: work))
+          .to eq('visibility' => 'embargo', 'visibility_during_embargo' => 'restricted', 'embargo_release_date' => '2099-01-02', 'visibility_after_embargo' => 'open')
+      end
+
+      it 'is the visibility after an embargo on its release day, since import rejects a release date that is not in the future' do
+        work = Work.new
+        work.apply_embargo(Date.current, 'restricted', 'open')
+
+        expect(described_class.visibility_values(resource: work)).to eq('visibility' => 'open')
+      end
+
+      context 'when an embargo or lease has lapsed but Hyrax has not yet released it' do
+        it 'is the visibility after the embargo' do
+          work = Work.new
+          work.apply_embargo(Date.current + 1, 'restricted', 'open')
+
+          travel_to(Date.current + 3) do
+            expect(described_class.visibility_values(resource: work)).to eq('visibility' => 'open')
+          end
+        end
+
+        it 'is the visibility after the lease' do
+          work = Work.new
+          work.apply_lease(Date.current + 1, 'open', 'restricted')
+
+          travel_to(Date.current + 3) do
+            expect(described_class.visibility_values(resource: work)).to eq('visibility' => 'restricted')
+          end
+        end
+      end
+
+      it "is the record's own visibility once it no longer has a lapsed embargo's during visibility" do
+        work = Work.new
+        work.apply_embargo(Date.current + 1, 'restricted', 'open')
+        allow(work).to receive(:visibility).and_return('authenticated')
+
+        travel_to(Date.current + 3) do
+          expect(described_class.visibility_values(resource: work)).to eq('visibility' => 'authenticated')
+        end
+      end
+
+      it 'is the lease while one is in force' do
+        work = Work.new
+        work.apply_lease(Date.parse('2099-03-04'), 'open', 'restricted')
+
+        expect(described_class.visibility_values(resource: work))
+          .to eq('visibility' => 'lease', 'visibility_during_lease' => 'open', 'lease_expiration_date' => '2099-03-04', 'visibility_after_lease' => 'restricted')
       end
     end
 

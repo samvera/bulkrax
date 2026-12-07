@@ -10,10 +10,16 @@ module Bulkrax
     # look up existing records in the same way the importer does at runtime.
     module ChildReference
       def self.call(record, row_index, context)
+        return if record[:deleting]
+
         all_ids = context[:all_ids]
         find_record = context[:find_record_by_source_identifier]
 
         collect_child_ids(record, context).each do |child_id|
+          if context[:deleted_ids]&.include?(child_id)
+            context[:errors] << RelationshipIds.deleted_reference_error(record, row_index, 'children', child_id)
+            next
+          end
           next if all_ids.include?(child_id)
           next if find_record&.call(child_id)
 
@@ -35,7 +41,7 @@ module Bulkrax
       def self.collect_child_ids(record, context)
         split_pattern = Bulkrax::SplitPatternCoercion.coerce(context[:child_split_pattern])
         columns = context[:children_columns] || [context[:children_column] || 'children']
-        RelationshipIds.ids(record[:children], record[:raw_row], columns, split_pattern)
+        RelationshipIds.ids(record[:children], record[:raw_row], columns, split_pattern, context[:row_ids] || {})
       end
       private_class_method :collect_child_ids
     end

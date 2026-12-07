@@ -36,6 +36,28 @@ module Bulkrax
       end
     end
 
+    describe '#clear_deleted_identifiers_unless_importing' do
+      let(:importer) { FactoryBot.create(:bulkrax_importer_csv) }
+      let!(:entry) { FactoryBot.create(:bulkrax_csv_entry, importerexporter: importer) }
+
+      before do
+        importer.parser_fields['deleted_identifiers'] = ['gone']
+        importer.save!
+      end
+
+      it 'clears the list once the import has finished, since a later import may have recreated those records' do
+        entry.set_status_info(nil, importer.current_run)
+        importer.clear_deleted_identifiers_unless_importing
+        expect(Bulkrax::Importer.find(importer.id).parser_fields['deleted_identifiers']).to eq([])
+      end
+
+      it 'keeps it while entries are still Pending, which still need it' do
+        entry.set_status_info('Pending', importer.current_run)
+        importer.clear_deleted_identifiers_unless_importing
+        expect(Bulkrax::Importer.find(importer.id).parser_fields['deleted_identifiers']).to eq(['gone'])
+      end
+    end
+
     describe 'frequency' do
       it 'uses ISO 8601 for frequency' do
         importer.frequency = 'P1Y'
@@ -249,6 +271,66 @@ module Bulkrax
       context 'when the parser import_file_path is for a zip file' do
         let(:path) { 'spec/fixtures/zip/simple.zip' }
         it { is_expected.to be_truthy }
+      end
+    end
+
+    describe '#unzipped_path' do
+      let(:importer) { FactoryBot.create(:bulkrax_importer_csv) }
+      let(:base_path) { Dir.mktmpdir }
+      let(:stamp) { "#{importer.id}_#{importer.created_at.strftime('%Y%m%d%H%M%S')}" }
+
+      before do
+        allow(importer.parser).to receive(:base_path).and_return(base_path)
+        importer.current_run(skip_counts: true)
+      end
+
+      after { FileUtils.rm_rf(base_path) }
+
+      def empty_folder(run_id)
+        File.join(base_path, "import_#{stamp}_#{run_id}").tap { |path| FileUtils.mkdir_p(path) }
+      end
+
+      def unzip_folder(run_id)
+        empty_folder(run_id).tap { |path| File.write(File.join(path, 'import.csv'), '') }
+      end
+
+      it "is the current run's folder when that run unzipped" do
+        current = unzip_folder(importer.importer_runs.last.id)
+
+        expect(importer.unzipped_path).to eq current
+      end
+
+      context 'when a later run, such as an entry rerun, unzipped nothing' do
+        let!(:earlier) { unzip_folder(importer.importer_runs.last.id) }
+
+        before do
+          unzip_folder(importer.importer_runs.last.id - 1)
+          File.write(File.join(base_path, "import_#{stamp}_#{importer.importer_runs.last.id}_errored_entries.csv"), '')
+          importer.importer_runs.create!
+        end
+
+        it 'is the folder the newest earlier run unzipped into' do
+          expect(importer.unzipped_path).to eq earlier
+        end
+
+        it 'skips a newer folder left empty by a run whose unzip failed' do
+          empty_folder(importer.importer_runs.last.id)
+          importer.importer_runs.create!
+
+          expect(importer.unzipped_path).to eq earlier
+        end
+      end
+
+      it 'compares run ids as numbers, so run 10 is newer than run 9' do
+        digits = importer.importer_runs.last.id.to_s.length + 1
+        unzip_folder((10**digits) - 1)
+        newest = unzip_folder(10**digits)
+
+        expect(importer.unzipped_path).to eq newest
+      end
+
+      it "is the current run's path when no run unzipped" do
+        expect(importer.unzipped_path).to eq importer.importer_unzip_path
       end
     end
 

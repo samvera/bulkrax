@@ -37,7 +37,7 @@ module Bulkrax
 
   ##
   # @api public
-  class Configuration
+  class Configuration # rubocop:disable Metrics/ClassLength
     attr_accessor :api_definition,
                   :bypass_download_cloud_files,
                   :default_field_mapping,
@@ -48,8 +48,6 @@ module Bulkrax
                   :guided_import_demo_scenarios_enabled,
                   :generated_metadata_mapping,
                   :import_path,
-                  :multi_value_element_join_on,
-                  :multi_value_element_split_on,
                   :object_factory,
                   :parsers,
                   :qa_controlled_properties,
@@ -116,7 +114,7 @@ module Bulkrax
     end
 
     def collection_model_class
-      @collection_model_class ||= Collection if Bulkrax.hyrax_loaded?
+      @collection_model_class ||= (Collection if Bulkrax.hyrax_loaded?)
     end
 
     def collection_model_class=(klass)
@@ -257,7 +255,7 @@ module Bulkrax
     ##
     # @return [Array<#call>] callable validators invoked per-row during CSV validation.
     #   Each callable receives (record, row_number, context).
-    #   Defaults to the four built-in CsvRow:: validators.
+    #   Defaults to the built-in CsvRow:: validators.
     def csv_row_validators
       @csv_row_validators ||= [
         Bulkrax::CsvRow::MissingSourceIdentifier,
@@ -267,7 +265,11 @@ module Bulkrax
         Bulkrax::CsvRow::CircularReference,
         Bulkrax::CsvRow::RequiredValues,
         Bulkrax::CsvRow::ControlledVocabulary,
-        Bulkrax::CsvRow::FileReference
+        Bulkrax::CsvRow::FileReference,
+        Bulkrax::CsvRow::DeleteRecord,
+        Bulkrax::CsvRow::Visibility,
+        Bulkrax::CsvRow::FileSetFiles,
+        Bulkrax::CsvRow::TrueFalseValues
       ]
     end
 
@@ -275,6 +277,28 @@ module Bulkrax
 
     def register_csv_row_validator(callable)
       csv_row_validators << callable
+    end
+
+    attr_writer :multi_value_element_join_on, :multi_value_element_split_on
+
+    # Specify the delimiter for joining an attribute's multi-value array into a string.
+    #
+    # @note the specific delimiter should likely be present in the multi_value_element_split_on
+    #       expression.
+    def multi_value_element_join_on
+      @multi_value_element_join_on ||= DEFAULT_MULTI_VALUE_ELEMENT_JOIN_ON
+    end
+
+    # @return [RegexClass] the regular express to use to "split" an attribute's values.  If set to
+    # `true` use the DEFAULT_MULTI_VALUE_ELEMENT_SPLIT_ON.
+    #
+    # @note The "true" value is to preserve backwards compatibility.
+    def multi_value_element_split_on
+      if @multi_value_element_split_on.is_a?(TrueClass)
+        DEFAULT_MULTI_VALUE_ELEMENT_SPLIT_ON
+      else
+        @multi_value_element_split_on ||= DEFAULT_MULTI_VALUE_ELEMENT_SPLIT_ON
+      end
     end
   end
 
@@ -323,7 +347,9 @@ module Bulkrax
                  :generated_metadata_mapping=,
                  :import_path,
                  :import_path=,
+                 :multi_value_element_join_on,
                  :multi_value_element_join_on=,
+                 :multi_value_element_split_on,
                  :multi_value_element_split_on=,
                  :object_factory,
                  :object_factory=,
@@ -478,27 +504,7 @@ module Bulkrax
   end
 
   DEFAULT_MULTI_VALUE_ELEMENT_JOIN_ON = ' | '
-  # Specify the delimiter for joining an attribute's multi-value array into a string.
-  #
-  # @note the specific delimiter should likely be present in the multi_value_element_split_on
-  #       expression.
-  def multi_value_element_join_on
-    @multi_value_element_join_on ||= DEFAULT_MULTI_VALUE_ELEMENT_JOIN_ON
-  end
-
   DEFAULT_MULTI_VALUE_ELEMENT_SPLIT_ON = /\s*[:;|]\s*/.freeze
-  # @return [RegexClass] the regular express to use to "split" an attribute's values.  If set to
-  # `true` use the DEFAULT_MULTI_VALUE_ELEMENT_JOIN_ON.
-  #
-  # @note The "true" value is to preserve backwards compatibility.
-  # @see DEFAULT_MULTI_VALUE_ELEMENT_JOIN_ON
-  def multi_value_element_split_on
-    if @multi_value_element_join_on.is_a?(TrueClass)
-      DEFAULT_MULTI_VALUE_ELEMENT_SPLIT_ON
-    else
-      @multi_value_element_split_on ||= DEFAULT_MULTI_VALUE_ELEMENT_SPLIT_ON
-    end
-  end
 
   # Responsible for stripping hidden characters from the given string.
   #

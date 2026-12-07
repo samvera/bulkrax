@@ -43,6 +43,116 @@ module Bulkrax
       end
     end
 
+    describe '#records' do
+      # Held, not just its path: a Tempfile no longer referenced is deleted when it is garbage collected
+      let(:csv_file) do
+        file = Tempfile.new(['ids', '.csv'])
+        file.write(<<~CSV)
+          source_identifier,id,title,model
+          ,rec-1,No identifier,GenericWork
+          work2,rec-2,Has identifier,GenericWork
+          ,,Neither,GenericWork
+        CSV
+        file.close
+        file
+      end
+      let(:csv_path) { csv_file.path }
+      let(:importer) { FactoryBot.create(:bulkrax_importer_csv, parser_fields: { 'import_file_path' => csv_path }) }
+
+      it "identifies a row with a blank source identifier by its id, and keeps every other row's" do
+        expect(subject.records.map { |record| record[:source_identifier] }).to eq(['rec-1', 'work2', nil])
+      end
+
+      describe '#record_row_ids' do
+        it "saves each row's id with its source identifier when the ids only link the rows" do
+          importer.parser_fields['create_new_records'] = '1'
+          subject.record_row_ids
+          expect(importer.reload.parser_fields['row_ids']).to eq('rec-2' => 'work2')
+        end
+
+        it 'saves them for an Existing Entries run, whose form does not carry them' do
+          importer.parser_fields['create_new_records'] = '1'
+          subject.rebuild_entries
+          expect(importer.reload.parser_fields['row_ids']).to eq('rec-2' => 'work2')
+        end
+
+        it "keeps the ids an earlier run saved, such as a corrected file's, on an Existing Entries run" do
+          importer.parser_fields.merge!('create_new_records' => '1', 'row_ids' => { 'rec-9' => 'work9' })
+          subject.rebuild_entries
+          expect(importer.reload.parser_fields['row_ids']).to eq('rec-9' => 'work9', 'rec-2' => 'work2')
+        end
+
+        it "keeps the earlier rows' ids when a corrected file brings only some of the rows" do
+          corrected = Tempfile.new(['corrected', '.csv'])
+          corrected.write("source_identifier,id,title,model\nwork3,rec-3,Corrected,GenericWork\n")
+          corrected.close
+          importer.parser_fields.merge!('create_new_records' => '1', 'row_ids' => { 'rec-2' => 'work2' }, 'partial_import_file_path' => corrected.path)
+          importer.only_updates = true
+          subject.record_row_ids
+          expect(importer.reload.parser_fields['row_ids']).to eq('rec-2' => 'work2', 'rec-3' => 'work3')
+        end
+
+        context 'when two rows share an id' do
+          let(:csv_file) do
+            file = Tempfile.new(['ids', '.csv'])
+            file.write("source_identifier,id,title,model\nwork-a,old-1,A,GenericWork\nwork-b,old-1,B,GenericWork\nwork-c,old-3,C,GenericWork\n")
+            file.close
+            file
+          end
+
+          it 'leaves that id out, since it names no one row' do
+            importer.parser_fields['create_new_records'] = '1'
+            subject.record_row_ids
+            expect(importer.reload.parser_fields['row_ids']).to eq('old-3' => 'work-c')
+          end
+
+          it 'drops an earlier run\'s saved alias for it' do
+            importer.parser_fields.merge!('create_new_records' => '1', 'row_ids' => { 'old-1' => 'work-a', 'old-9' => 'work-9' })
+            subject.record_row_ids
+            expect(importer.reload.parser_fields['row_ids']).to eq('old-3' => 'work-c', 'old-9' => 'work-9')
+          end
+        end
+
+        it "drops a saved id that a later file uses as a row's source identifier" do
+          corrected = Tempfile.new(['corrected', '.csv'])
+          corrected.write("source_identifier,id,title,model\nrec-2,rec-7,Now a source identifier,GenericWork\n")
+          corrected.close
+          importer.parser_fields.merge!('create_new_records' => '1', 'row_ids' => { 'rec-2' => 'work2', 'rec-5' => 'work5' }, 'partial_import_file_path' => corrected.path)
+          importer.only_updates = true
+          subject.record_row_ids
+          expect(importer.reload.parser_fields['row_ids']).to eq('rec-5' => 'work5', 'rec-7' => 'rec-2')
+        end
+
+        it "drops an id that names one of the importer's entries" do
+          FactoryBot.create(:bulkrax_csv_entry, identifier: 'rec-2', importerexporter: importer)
+          importer.parser_fields.merge!('create_new_records' => '1', 'row_ids' => { 'rec-2' => 'work2' })
+          subject.record_row_ids
+          expect(importer.reload.parser_fields['row_ids']).not_to have_key('rec-2')
+        end
+
+        context "when a row's source identifier is another row's id" do
+          let(:csv_file) do
+            file = Tempfile.new(['ids', '.csv'])
+            file.write("source_identifier,id,title,model\nold-b,old-a,A,GenericWork\nwork-b,old-b,B,GenericWork\n")
+            file.close
+            file
+          end
+
+          it 'leaves that id out, since a source identifier names its own row' do
+            importer.parser_fields['create_new_records'] = '1'
+            subject.record_row_ids
+            expect(importer.reload.parser_fields['row_ids']).to eq('old-a' => 'old-b')
+          end
+        end
+
+        it 'saves none otherwise' do
+          importer.parser_fields['row_ids'] = { 'stale' => 'value' }
+          subject.record_row_ids
+          expect(importer.reload.parser_fields['row_ids']).to be_nil
+        end
+      end
+    end
+
     describe '#build_records' do
       let(:importer) { FactoryBot.create(:bulkrax_importer_csv, :with_relationships_mappings, parser_fields: { 'import_file_path' => 'spec/fixtures/csv/all_record_types.csv' }) }
 
@@ -323,6 +433,75 @@ module Bulkrax
         end
       end
 
+      context 'when a row is deleted' do
+        before do
+          allow(subject).to receive(:works).and_return([{ source_identifier: 'work_1' }, { source_identifier: 'work_2', id: 'rec-2', delete: 'true' }])
+          allow(DeleteWorkJob).to receive(:perform_later)
+        end
+
+        it "records the row's identifiers before queuing any job, so no relationship to it is written" do
+          seen_by_first_job = nil
+          allow(ImportWorkJob).to receive(:perform_later) { seen_by_first_job ||= Importer.find(importer.id).parser_fields['deleted_identifiers'] }
+          subject.create_objects(%w[work])
+
+          expect(seen_by_first_job).to contain_exactly('work_2', 'rec-2')
+        end
+
+        it 'keeps deletions recorded earlier in the same run' do
+          allow(subject).to receive(:collections).and_return([{ source_identifier: 'col_1', delete: 'true' }])
+          allow(DeleteCollectionJob).to receive(:perform_later)
+          allow(ImportWorkJob).to receive(:perform_later)
+          subject.create_objects(%w[collection])
+          allow(subject).to receive(:works).and_return([{ source_identifier: 'work_1' }])
+          subject.create_objects(%w[work])
+          expect(Importer.find(importer.id).parser_fields['deleted_identifiers']).to eq(['col_1'])
+        end
+
+        it 'starts over for a new run' do
+          importer.parser_fields.merge!('deleted_identifiers' => ['old'], 'deleted_identifiers_run_id' => -1)
+          importer.save!
+          allow(ImportWorkJob).to receive(:perform_later)
+          subject.create_objects(%w[work])
+          expect(Importer.find(importer.id).parser_fields['deleted_identifiers']).to contain_exactly('work_2', 'rec-2')
+        end
+
+        it 'clears the list for an Existing Entries run, which deletes nothing' do
+          importer.parser_fields['deleted_identifiers'] = ['old']
+          importer.save!
+          subject.rebuild_entries(%w[work])
+          expect(Importer.find(importer.id).parser_fields['deleted_identifiers']).to eq([])
+        end
+
+        it 'leaves the saved identifiers alone when no record types are submitted' do
+          importer.parser_fields['deleted_identifiers'] = ['kept']
+          importer.save!
+          allow(ScheduleRelationshipsJob).to receive_message_chain(:set, :perform_later)
+          subject.create_objects(%w[relationship])
+          expect(Importer.find(importer.id).parser_fields['deleted_identifiers']).to eq(['kept'])
+        end
+
+        it 'leaves out delete rows past the import limit, which are never queued' do
+          allow(subject).to receive(:limit).and_return(1)
+          allow(ImportWorkJob).to receive(:perform_later)
+          subject.create_objects(%w[work])
+          expect(Importer.find(importer.id).parser_fields['deleted_identifiers']).to eq([])
+        end
+
+        it 'reads the id through the id mapping, as import does' do
+          allow(subject).to receive(:works).and_return([{ source_identifier: 'work_2', legacy_id: 'rec-2', delete: 'true' }])
+          allow(importer).to receive(:mapping).and_return('id' => { 'from' => ['legacy_id'] })
+          subject.create_objects(%w[work])
+          expect(Importer.find(importer.id).parser_fields['deleted_identifiers']).to contain_exactly('work_2', 'rec-2')
+        end
+
+        it 'ignores an id whose mapping is excluded, as import does' do
+          allow(importer).to receive(:mapping).and_return('id' => { 'from' => ['id'], 'excluded' => true })
+          allow(ImportWorkJob).to receive(:perform_later)
+          subject.create_objects(%w[work])
+          expect(Importer.find(importer.id).parser_fields['deleted_identifiers']).to eq(['work_2'])
+        end
+      end
+
       context 'when a row has no source identifier' do
         before do
           allow(subject).to receive(:works).and_return([{ source_identifier: 'work_1' }, { title: 'no source identifier' }])
@@ -443,8 +622,8 @@ module Bulkrax
         context 'with fill_in_source_identifier set' do
           it 'fills in the source_identifier if fill_in_source_identifier is set' do
             expect(subject).to receive(:increment_counters).twice
-            # once for present? and once to execute
-            expect(Bulkrax).to receive(:fill_in_blank_source_identifiers).twice.and_return(->(_parser, _index) { "4649ee79-7d7a-4df0-86d6-d6865e2925ca" })
+            # for present? and to execute, plus the check for which rows are queued
+            expect(Bulkrax).to receive(:fill_in_blank_source_identifiers).at_least(:twice).and_return(->(_parser, _index) { "4649ee79-7d7a-4df0-86d6-d6865e2925ca" })
             subject.create_works
             expect(subject.seen).to include("2", "4649ee79-7d7a-4df0-86d6-d6865e2925ca")
           end
@@ -685,6 +864,24 @@ module Bulkrax
         expect(Bulkrax.object_factory).to have_received(:original_file).with(fileset: file_set)
         expect(Bulkrax.object_factory).not_to have_received(:file_sets_for)
       end
+
+      it "writes each file under its own name, in a folder for its file set, so files with the same name both land" do
+        file_sets = [double('file set', id: 'fs1'), double('file set', id: 'fs2')]
+        export_path = Dir.mktmpdir
+        allow(exporter).to receive(:export_type).and_return('full')
+        allow(parser).to receive(:exporter_export_path).and_return(export_path)
+        allow(Bulkrax.object_factory).to receive(:file_sets_for).with(resource: work).and_return(file_sets)
+        file_sets.each do |fs|
+          original_file = double('original file', mime_type: 'image/jpeg', file: double(io: StringIO.new(fs.id)))
+          allow(Bulkrax.object_factory).to receive(:original_file).with(fileset: fs).and_return(original_file)
+          allow(Bulkrax.object_factory).to receive(:filename_for).with(fileset: fs).and_return('page1.jpg')
+        end
+
+        parser.store_files('work-1', '1')
+
+        expect(File.read(File.join(export_path, '1', 'files', 'fs1', 'page1.jpg'))).to eq('fs1')
+        expect(File.read(File.join(export_path, '1', 'files', 'fs2', 'page1.jpg'))).to eq('fs2')
+      end
     end
 
     describe '#total' do
@@ -720,6 +917,29 @@ module Bulkrax
     describe '#records_split_count' do
       it 'defaults to 1000' do
         expect(subject.records_split_count).to eq(1000)
+      end
+    end
+
+    describe 'reading a ZIP import after an entry rerun started a run that unzipped nothing' do
+      let(:importer) { FactoryBot.create(:bulkrax_importer_csv, parser_fields: { 'import_file_path' => 'spec/fixtures/zip/simple.zip' }) }
+      let(:parser) { importer.parser }
+      let(:base_path) { Dir.mktmpdir }
+      let(:earlier) { File.join(base_path, "import_#{importer.id}_#{importer.created_at.strftime('%Y%m%d%H%M%S')}_#{importer.importer_runs.last.id}") }
+
+      after { FileUtils.rm_rf(base_path) }
+
+      before do
+        allow(parser).to receive(:base_path).and_return(base_path)
+        importer.current_run(skip_counts: true)
+        FileUtils.mkdir_p(File.join(earlier, 'files'))
+        File.write(File.join(earlier, 'import.csv'), "source_identifier,title\nw1,W\n")
+        File.write(File.join(earlier, 'files', 'sun.jpg'), 'x')
+        importer.importer_runs.create!
+      end
+
+      it 'reads the CSV and files the earlier run unzipped' do
+        expect(parser.send(:real_import_file_path)).to eq File.join(earlier, 'import.csv')
+        expect(parser.path_to_files(filename: 'sun.jpg')).to eq File.join(earlier, 'files', 'sun.jpg')
       end
     end
 
@@ -802,6 +1022,26 @@ module Bulkrax
     # `#unzip_with_primary_csv` and `#unzip_attachments_only` against the
     # accepted zip shapes from guided-import validation.
 
+    describe '#valid_import?' do
+      let(:importer) { FactoryBot.create(:bulkrax_importer_csv) }
+
+      it 'does not require metadata on rows that only delete' do
+        allow(subject).to receive(:records).and_return([{ source_identifier: 'w1', title: '', delete: 'true' }])
+        expect(subject.valid_import?).to be true
+      end
+
+      it 'does not require a mapping for metadata the sheet omits when every row deletes' do
+        allow(subject).to receive(:records).and_return([{ source_identifier: 'w1', delete: 'true' }])
+        allow(importer).to receive(:mapping).and_return('source_identifier' => { 'from' => ['source_identifier'], 'source_identifier' => true })
+        expect(subject.valid_import?).to be true
+      end
+
+      it 'still requires it on the rows it imports' do
+        allow(subject).to receive(:records).and_return([{ source_identifier: 'w1', title: '', delete: 'true' }, { source_identifier: 'w2', title: '' }])
+        expect(subject.valid_import?).to be false
+      end
+    end
+
     describe '#file_paths' do
       let(:importer) do
         FactoryBot.build(:bulkrax_importer_csv,
@@ -834,6 +1074,17 @@ module Bulkrax
 
         it 'raises as it does for a missing file' do
           expect { subject.file_paths }.to raise_error(RuntimeError, %r{spec/fixtures/csv/files does not exist})
+        end
+      end
+
+      context 'when a delete row names a file that is not there' do
+        before do
+          allow(subject).to receive(:records).and_return([{ file: 'gone.jpg', delete: 'true' }])
+          allow(subject).to receive(:path_to_files).and_return('spec/fixtures/csv/files')
+        end
+
+        it 'does not stop the import, since deleting never reads the file' do
+          expect(subject.file_paths).to eq([])
         end
       end
 

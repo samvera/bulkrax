@@ -48,6 +48,7 @@ module Bulkrax
 
     # Customized create method for Valkyrie so that @object gets set
     def create
+      reject_row_problems
       attrs = transform_attributes
       @object = klass.new
       conditionally_set_reindex_extent
@@ -70,6 +71,7 @@ module Bulkrax
     # Customized update method for Valkyrie so that @object gets set
     def update
       raise "Object doesn't exist" unless object
+      reject_row_problems
       conditionally_destroy_existing_files
 
       attrs = transform_attributes(update: true)
@@ -89,6 +91,7 @@ module Bulkrax
     # TODO: the following module needs revisiting for Valkyrie work.
     #       proposal is to create Bulkrax::ValkyrieFileFactory.
     include Bulkrax::FileFactory
+    include Bulkrax::Lockable
 
     self.file_set_factory_inner_workings_class = Bulkrax::ValkyrieObjectFactory::FileFactoryInnerWorkings
 
@@ -108,6 +111,60 @@ module Bulkrax
     ##
     # @!group Class Method Interface
 
+    # Hyrax 4 has no file set transaction, so a file set is built through its work
+    def self.file_set_transaction?
+      transactions.key?('change_set.update_file_set')
+    end
+
+    def self.file_sets_take_work_visibility?
+      file_set_transaction?
+    end
+
+    def self.works_holding(file_set:)
+      Hyrax.query_service.find_parents(resource: file_set).to_a
+    end
+
+    # The rows Hyrax's form and save step reject: see Hyrax::LeaseabilityBehavior#visibility_populator
+    # and Hyrax::Transactions::Steps::Save#valid_future_date?. Hyrax 4's save step has no date check,
+    # but a past date is rejected there too, since an embargo or lease that has already ended means
+    # nothing. A collection's form takes only the visibilities in Hyrax's map, with no embargo or
+    # lease, and Hyrax 4 does not apply a file set row's visibility.
+    def self.visibility_problem(attributes, model:)
+      return if Bulkrax.file_model_name?(model) && !file_set_transaction?
+
+      attributes = attributes.with_indifferent_access
+      visibility = attributes[:visibility].presence
+      return if visibility.nil?
+      return (:unknown_collection_visibility unless known_visibility?(visibility)) if Bulkrax.collection_model_name?(model)
+
+      case visibility
+      when 'embargo' then policy_problem(:embargo, attributes[:visibility_during_embargo], attributes[:embargo_release_date])
+      when 'lease' then policy_problem(:lease, attributes[:visibility_during_lease], attributes[:lease_expiration_date])
+      else :unknown_visibility unless known_visibility?(visibility)
+      end
+    end
+
+    # A file set row makes one file set; a work row, or a file set row on Hyrax 4, makes one for each of its files
+    def self.file_set_row_problem(file_count:)
+      :more_than_one_file if file_set_transaction? && file_count > 1
+    end
+
+    def self.policy_problem(policy, visibility_during, date)
+      return :"unknown_visibility_during_#{policy}" unless known_visibility?(visibility_during)
+      return if date.blank?
+
+      # The comparison Hyrax makes, which parses a date string or raises ArgumentError
+      :"past_#{policy}_date" if date < Time.zone.now
+    rescue ArgumentError
+      :"invalid_#{policy}_date"
+    end
+    private_class_method :policy_problem
+
+    def self.known_visibility?(visibility)
+      Hyrax.config.visibility_map.visibilities.include?(visibility)
+    end
+    private_class_method :known_visibility?
+
     ##
     # When adding a child to a parent work, we save the parent.
     # Locking appears inconsistent, so we are finding the parent and
@@ -115,8 +172,13 @@ module Bulkrax
     # To do this we are bypassing the save! method defined below
     def self.add_child_to_parent_work(parent:, child:)
       parent = self.find(parent.id)
-      return true if parent.member_ids.include?(child.id)
+      return parent if parent.member_ids.include?(child.id)
       parent.member_ids += [child.id]
+      # As Hyrax::WorkUploadsHandler#append_to_work does
+      if child.try(:file_set?)
+        parent.representative_id = child.id if parent.respond_to?(:representative_id) && parent.representative_id.blank?
+        parent.thumbnail_id = child.id if parent.respond_to?(:thumbnail_id) && parent.thumbnail_id.blank?
+      end
       Hyrax.persister.save(resource: parent)
     end
 
@@ -140,6 +202,22 @@ module Bulkrax
       else
         Bulkrax::ObjectFactory.field_multi_value?(field: field, model: model)
       end
+    end
+
+    def self.visibility_values(resource:)
+      embargo = Hyrax::EmbargoManager.new(resource: resource).embargo if resource.respond_to?(:embargo)
+      # Newer Hyrax counts an embargo as in force through its release day, which import rejects as not in the future
+      embargo_in_force = embargo&.active? && embargo.embargo_release_date.to_date.future?
+      return policy_columns(:embargo, during: embargo.visibility_during_embargo, date: embargo.embargo_release_date, after: embargo.visibility_after_embargo) if embargo_in_force
+
+      lease = Hyrax::LeaseManager.new(resource: resource).lease if resource.respond_to?(:lease)
+      return policy_columns(:lease, during: lease.visibility_during_lease, date: lease.lease_expiration_date, after: lease.visibility_after_lease) if lease&.active?
+      # A lapsed embargo or lease that still holds the record at its during visibility (Hyrax's enforced?) has not been
+      # released yet, and Hyrax will give the record its after visibility when it is
+      return { 'visibility' => embargo.visibility_after_embargo } if embargo&.embargo_release_date.present? && resource.visibility == embargo.visibility_during_embargo.to_s && embargo.visibility_after_embargo.present?
+      return { 'visibility' => lease.visibility_after_lease } if lease&.lease_expiration_date.present? && resource.visibility == lease.visibility_during_lease.to_s && lease.visibility_after_lease.present?
+
+      { 'visibility' => resource.visibility }
     end
 
     def self.field_supported?(field:, model:, admin_set_id: nil)
@@ -300,6 +378,32 @@ module Bulkrax
     end
     # rubocop:enable Metrics/ParameterLists
 
+    def self.true_false_fields(klass:, admin_set_id: nil)
+      true_false_fields_of(resource_form_for(klass.new, admin_set_id))
+    end
+
+    def self.true_false_fields_of(form)
+      definitions = form.class.definitions
+      definitions.keys.select do |name|
+        type = definitions[name][:type]
+        type.respond_to?(:primitive?) && type.primitive?(true) && type.primitive?(false) && !type.primitive?('')
+      end
+    end
+
+    # Hyrax 5.3 and later take the admin set that a flexible metadata schema
+    # depends on; Hyrax 5.0 to 5.2 take the resource alone, and Hyrax 4 takes it
+    # as a positional argument.
+    def self.resource_form_for(object, admin_set_id)
+      parameters = Hyrax::Forms::ResourceForm.method(:for).parameters
+      if parameters.any? { |type, name| name == :admin_set_id || type == :keyrest }
+        Hyrax::Forms::ResourceForm.for(resource: object, admin_set_id: admin_set_id)
+      elsif parameters.include?([:key, :resource])
+        Hyrax::Forms::ResourceForm.for(resource: object)
+      else
+        Hyrax::Forms::ResourceForm.for(object)
+      end
+    end
+
     ##
     # Retrieve schema property names for a model, respecting admin set contexts
     # when using flexible metadata. Delegates context resolution to Hyrax so
@@ -352,14 +456,16 @@ module Bulkrax
     def delete(user)
       obj = find
       raise ObjectFactoryInterface::ObjectNotFoundError, "Object not found to delete" unless obj
-      # delete the file sets when we delete a work
-      # This has to be done before the work is deleted or we can't find them
-      # via the custom query
-      destroy_existing_files(object: obj)
 
-      Hyrax.persister.delete(resource: obj)
-      Hyrax.index_adapter.delete(resource: obj)
-      Hyrax.publisher.publish('object.deleted', object: obj, user: user)
+      return destroy_file_set(obj, user) if obj.file_set?
+
+      file_sets_to_delete_first(obj).each { |file_set| destroy_file_set(file_set, user) } unless obj.collection?
+      remove_from_relations(obj, user)
+      # Another delete may be unlinking this record under its lock, and its save would bring the record back to Solr
+      acquire_lock_for(obj.id.to_s) do
+        obj = self.class.find(obj.id)
+        destroy_transaction_for(obj, user).call(obj).value!
+      end
     end
 
     def run!
@@ -393,10 +499,29 @@ module Bulkrax
       nil
     end
 
-    # @note We perform the transaction against the *parent* here, because the FileSets are generated and updated in relationship with their parent, not in isolation
+    # Fails the row before anything is saved, with the message guided validation gives it
+    def reject_row_problems
+      problem = self.class.visibility_problem(attributes, model: klass.to_s)
+      raise StandardError, "#{source_identifier_value}: #{VisibilityProblem.message(problem, attributes)}" if problem
+      return unless klass == Bulkrax.file_model_class
+
+      # Every file prep_fileset_content uploads becomes a file set
+      file_count = (Array.wrap(attributes[:file]) + Array.wrap(attributes[:remote_files]) + Array.wrap(attributes[:thumbnail_url])).count(&:present?)
+      problem = self.class.file_set_row_problem(file_count: file_count)
+      raise StandardError, "#{source_identifier_value}: #{I18n.t("#{CsvRow::FileSetFiles::SCOPE}.#{problem}.message", value: file_count)}" if problem
+    end
+
     def create_file_set(attrs)
       attrs = HashWithIndifferentAccess.new(attrs)
       parent_object = find_record(attributes[related_parents_parsed_mapping].first, importer_run_id).last
+      return create_file_set_through_work(parent_object, attrs) unless self.class.file_set_transaction?
+
+      uploaded_files, = prep_fileset_content(attrs)
+      uploaded_files.map { |upload| build_file_set(parent_object, upload, attrs) }.last
+    end
+
+    # Hyrax 4 has no file set transaction, so the file set is built through its work, by Hyrax's upload handler
+    def create_file_set_through_work(parent_object, attrs)
       perform_transaction_for(object: parent_object, attrs: {}) do
         fs_attrs = attrs.merge(attributes).symbolize_keys
         uploaded_files, = prep_fileset_content(attrs)
@@ -406,6 +531,75 @@ module Bulkrax
             'work_resource.save_acl' => { permissions_params: [attrs.try('visibility') || 'open'].compact }
           )
       end
+    end
+
+    # Starts from its work's permissions, so a visibility on the row applies on top of them,
+    # in the order Hyrax::WorkUploadsHandler applies them.
+    def build_file_set(parent, upload, attrs)
+      # Locked before anything is saved, as Hyrax::WorkUploadsHandler#attach does, so a lock that can't be taken leaves no file set
+      acquire_lock_for(parent.id) do
+        # Read again under the lock: preparing the files, such as downloading them, takes time
+        parent = self.class.find(parent.id)
+        @object = Bulkrax.file_model_class.new(file_set_attributes(upload))
+        assign_attributes_form_leaves_out(object, attrs)
+        object.permission_manager.acl.permissions = parent.permission_manager.acl.permissions
+        # A blank title or visibility would replace the file name and the work's visibility
+        form_attrs = attrs.reject { |key, value| %w[title visibility].include?(key.to_s) && Array(value).all?(&:blank?) }
+        file_set = perform_transaction_for(object: object, attrs: form_attrs) { transactions['change_set.update_file_set'] }
+        upload.add_file_set!(file_set)
+        file_set = inherit_work_visibility(parent, file_set) unless form_attrs.key?(:visibility)
+        attach_to_work(parent, file_set, upload)
+        file_set
+      end
+    end
+
+    # The form keeps only the fields it defines, and an app's file set form, such as Hyrax's stock one,
+    # may leave out properties the file set has. Those are set on the file set itself.
+    def assign_attributes_form_leaves_out(file_set, attrs)
+      form_fields = resource_form_for(file_set, form_admin_set_id(attrs)).class.definitions.keys
+      managed = Valkyrie::Resource.reserved_attributes + %i[file_ids embargo_id lease_id]
+      # transform_attributes turns based_near into the form's based_near_attributes
+      locations = attrs[:based_near_attributes]&.values&.map { |location| location['id'] }
+      attrs = attrs.merge(based_near: locations) if locations
+      attrs.merge(work_identifier => source_identifier_value).each do |key, value|
+        next if managed.include?(key.to_sym) || form_fields.include?(key.to_s) || !file_set.class.schema.key?(key.to_sym)
+        # transform_attributes gives a row without a title a blank one, which would replace the file name or the stored title
+        next if key.to_s == 'title' && Array(value).all?(&:blank?)
+
+        # Added to, not replaced, since the file set may already have other alternate ids
+        value = (file_set.alternate_ids + Array(value)).uniq(&:to_s) if key.to_s == 'alternate_ids'
+        file_set.public_send("#{key}=", value)
+      end
+    end
+
+    # Mirrors Hyrax::WorkUploadsHandler#file_set_args
+    def file_set_attributes(upload)
+      # A reloaded upload's uploader has no filename; its stored file does
+      filename = upload.uploader.filename || upload.file.file&.filename
+      { depositor: upload.user.user_key,
+        creator: [upload.user.user_key],
+        date_uploaded: upload.created_at,
+        date_modified: Hyrax::TimeService.time_in_utc,
+        label: filename,
+        title: [filename] }
+    end
+
+    # Gives the file set its work's embargo or lease too, as
+    # Hyrax::ResourceVisibilityPropagator does for a work's file sets
+    def inherit_work_visibility(parent, file_set)
+      file_set.visibility = parent.visibility
+      Hyrax::EmbargoManager.new(resource: parent).copy_embargo_to(target: file_set)
+      Hyrax::LeaseManager.new(resource: parent).copy_lease_to(target: file_set)
+      file_set.permission_manager.acl.save
+      Hyrax.persister.save(resource: file_set)
+    end
+
+    # Mirrors Hyrax::WorkUploadsHandler#attach for one file set
+    def attach_to_work(parent, file_set, upload)
+      work = self.class.add_child_to_parent_work(parent: parent, child: file_set)
+      Hyrax.publisher.publish('object.metadata.updated', object: work, user: upload.user)
+      ValkyrieIngestJob.perform_later(upload)
+      Hyrax.publisher.publish('file.set.attached', file_set: file_set, user: upload.user)
     end
 
     def create_work(attrs)
@@ -511,9 +705,9 @@ module Bulkrax
     # TODO What do we return when the calculated form fails?
     # @raise [StandardError] when there was a failure calling the translation.
     def perform_transaction_for(object:, attrs:)
-      admin_set_id = attrs[:admin_set_id] || attrs['admin_set_id'] ||
-                     attributes[:admin_set_id] || attributes['admin_set_id']
-      form = Hyrax::Forms::ResourceForm.for(resource: object, admin_set_id: admin_set_id).prepopulate!
+      form = resource_form_for(object, form_admin_set_id(attrs)).prepopulate!
+      carry_pending_permissions(object, form.model)
+      attrs = true_false_values(form, attrs)
 
       # TODO: Handle validations
       form.validate(attrs)
@@ -527,6 +721,34 @@ module Bulkrax
         msg += " - #{result.failure[1].full_messages.join(',')}" if result.failure[1].respond_to?(:full_messages)
         raise StandardError, msg, result.trace
       end
+    end
+
+    # Hyrax builds a flexible resource's form on a copy of it, which lacks permissions set in memory
+    def carry_pending_permissions(object, model)
+      return if model.equal?(object) || !object.respond_to?(:permission_manager)
+
+      acl = object.permission_manager.acl
+      model.permission_manager.acl.permissions = acl.permissions if acl.pending_changes?
+    end
+
+    def resource_form_for(object, admin_set_id)
+      self.class.resource_form_for(object, admin_set_id)
+    end
+
+    # The form reads a true/false cell its own way and raises for an empty one, so these
+    # cells are read as Bulkrax::TrueFalse reads them, and one that is neither fails the row
+    def true_false_values(form, attrs)
+      fields = self.class.true_false_fields_of(form)
+      attrs.each_with_object(attrs.dup) do |(key, value), cast|
+        next unless fields.include?(key.to_s)
+
+        cast[key] = Bulkrax::TrueFalse.cast(Array.wrap(value).first)
+        raise StandardError, "#{key}: \"#{value}\" is neither true nor false" if cast[key].nil?
+      end
+    end
+
+    def form_admin_set_id(attrs)
+      attrs[:admin_set_id] || attrs['admin_set_id'] || attributes[:admin_set_id] || attributes['admin_set_id']
     end
 
     ##
@@ -571,13 +793,70 @@ module Bulkrax
       remote_files = Array(attrs[:remote_files])
       raise StandardError, "#{source_identifier_value} lists #{remote_files.size} remote files; a file set takes one" if remote_files.size > 1
 
+      parent = row_parent_to_attach(object)
       # Download before saving, so a failed download leaves the file set as it was
       path = download_file(remote_files.first[:url]) if remote_files.any?
       fs_attrs = attrs.merge(attributes).symbolize_keys
+      assign_attributes_form_leaves_out(object, fs_attrs)
       file_set = perform_transaction_for(object: object, attrs: fs_attrs) do
         transactions['change_set.update_file_set']
       end
-      path ? replace_original_file(file_set, path, remote_files.first[:file_name]) : file_set
+      file_set = replace_original_file(file_set, path, remote_files.first[:file_name]) if path
+      parent ? attach_to_row_parent(file_set, parent, attrs) : file_set
+    end
+
+    # Raises before the update when another work holds the file set
+    def row_parent_to_attach(file_set)
+      parent_reference = Array(attributes[related_parents_parsed_mapping]).first
+      parent = find_record(parent_reference, importer_run_id).last if parent_reference.present?
+      parent if parent && needs_attaching?(file_set, parent)
+    end
+
+    # A row that stopped after saving its file set but before attaching it left the file set without its
+    # work, and without its file, since the ingest is queued only once the file set is attached
+    def attach_to_row_parent(file_set, parent, attrs)
+      # Prepared before the lock, as create does: a download can outlast it
+      upload = upload_for_missing_file(file_set, attrs)
+      acquire_lock_for(parent.id) do
+        # The query cache would otherwise give the work as read before the lock, losing another job's members
+        ActiveRecord::Base.uncached do
+          unless needs_attaching?(file_set, parent)
+            upload&.destroy
+            next
+          end
+
+          parent = self.class.find(parent.id)
+          file_set = inherit_work_visibility(parent, file_set) if Array(attrs[:visibility]).all?(&:blank?)
+          upload&.add_file_set!(file_set)
+          upload ? attach_to_work(parent, file_set, upload) : attach_without_upload(parent, file_set)
+        end
+      end
+      file_set
+    end
+
+    def needs_attaching?(file_set, parent)
+      holders = self.class.works_holding(file_set: file_set)
+      return false if holders.any? { |work| work.id == parent.id }
+      raise StandardError, "#{source_identifier_value}: this file set belongs to #{holders.first.id}; a file set can't belong to more than one work" if holders.any?
+
+      true
+    end
+
+    def upload_for_missing_file(file_set, attrs)
+      remote_files = file_set_factory_inner_workings.parsed_remote_files
+      return if file_set.original_file_id.present? || [attributes['file'], remote_files, attributes['thumbnail_url']].all?(&:blank?)
+
+      # A run that updates files has already uploaded the row's file
+      local_uploads = attrs[:uploaded_files].presence || (attributes['file'].present? ? file_set_factory_inner_workings.upload_ids : [])
+      uploaded_files, = prep_fileset_content(attrs.merge(uploaded_files: local_uploads, remote_files: remote_files))
+      uploaded_files.last
+    end
+
+    # The parts of #attach_to_work that don't need an upload
+    def attach_without_upload(parent, file_set)
+      work = self.class.add_child_to_parent_work(parent: parent, child: file_set)
+      Hyrax.publisher.publish('object.metadata.updated', object: work, user: @user)
+      Hyrax.publisher.publish('file.set.attached', file_set: file_set, user: @user)
     end
 
     # Replace the file set's original file with the downloaded one, and drop the old original and the
@@ -677,11 +956,80 @@ module Bulkrax
 
     def create_uploaded_file(file_path, file_name)
       file = File.open(file_path)
-      uploaded_file = Hyrax::UploadedFile.create(file: file, user: @user, filename: file_name)
+      # The download has a temporary name; the stored file takes the remote file's, which ingest
+      # gives the file set as its label
+      upload = ActionDispatch::Http::UploadedFile.new(tempfile: file, filename: file_name.presence || File.basename(file_path))
+      uploaded_file = Hyrax::UploadedFile.create(file: upload, user: @user, filename: file_name)
       file.close
       uploaded_file
     rescue => e
       raise "Failed to create Hyrax::UploadedFile for #{file_name}: #{e.message}"
+    end
+
+    # Hyrax's own delete, with the step args its controllers pass. Hyrax 4's work and
+    # collection deletes lack some of these steps, and step args for a missing step raise.
+    def destroy_transaction_for(obj, user)
+      name, steps = if obj.file_set?
+                      ['file_set.destroy', %w[file_set.remove_from_work file_set.delete]]
+                    elsif obj.collection?
+                      ['collection_resource.destroy', %w[collection_resource.delete collection_resource.remove_from_membership]]
+                    else
+                      ['work_resource.destroy', %w[work_resource.delete work_resource.delete_all_file_sets]]
+                    end
+      transaction = transactions[name]
+      transaction.with_step_args(**(steps & transaction.steps).index_with { { user: user } })
+    end
+
+    # Deleted the way a file set row is. Hyrax 4's work delete leaves a work's file sets in place,
+    # and Hyrax after 5.3.1 leaves one that is also in another work listed there, so on Hyrax 5
+    # only those go first and Hyrax's own delete handles the rest.
+    def file_sets_to_delete_first(work)
+      file_sets = Hyrax.custom_queries.find_child_file_sets(resource: work).to_a
+      return file_sets unless transactions['work_resource.destroy'].steps.include?('work_resource.delete_all_file_sets')
+
+      file_sets.select { |file_set| parent_ids_of(file_set).size > 1 }
+    end
+
+    def destroy_file_set(file_set, user)
+      with_locks_on(parent_ids_of(file_set)) { destroy_transaction_for(file_set, user).call(file_set).value! }
+    end
+
+    # Hyrax's delete saves the parent work without a lock, so two deletes in one import
+    # could each save a stale copy of it. Locked in id order, so they can't deadlock.
+    def parent_ids_of(obj)
+      Hyrax.query_service.find_parents(resource: obj).map { |parent| parent.id.to_s }.uniq.sort
+    end
+
+    def with_locks_on(ids, &block)
+      return yield if ids.empty?
+
+      acquire_lock_for(ids.first) { with_locks_on(ids.drop(1), &block) }
+    end
+
+    # Hyrax's delete saves a work's parent works and a collection's members without a
+    # lock, and a large delete outlasts a lock held around all of it. So each one is
+    # locked and read again on its own first, as CreateRelationshipsJob adds members,
+    # leaving Hyrax's delete nothing to save. One deleted meanwhile is skipped. These
+    # locks are taken one at a time, never while holding another, so they can't deadlock.
+    def remove_from_relations(obj, user)
+      related = if obj.collection?
+                  Hyrax.custom_queries.find_members_of(collection: obj)
+                else
+                  Hyrax.query_service.find_parents(resource: obj)
+                end
+      related.each do |record|
+        acquire_lock_for(record.id.to_s) do
+          record = self.class.find_or_nil(record.id)
+          next unless record
+
+          if obj.collection?
+            record.member_of_collection_ids -= [obj.id]
+          else
+            record.member_ids -= [obj.id]
+          end
+          self.class.save!(resource: record, user: user)
+        end
+      end
     end
 
     # @Override Destroy existing files with Hyrax::Transactions

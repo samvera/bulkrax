@@ -13,14 +13,14 @@ module Bulkrax
     def find_record(identifier, importer_run_id = nil)
       # check for our entry in our current importer first
       importer_id = ImporterRun.find(importer_run_id).importer_id
+      identifier = row_ids_of(importer_id).fetch(identifier, identifier)
       default_scope = { identifier: identifier, importerexporter_type: 'Bulkrax::Importer' }
 
       begin
         # the identifier parameter can be a :source_identifier or the id of an object
         record = Entry.find_by(default_scope.merge({ importerexporter_id: importer_id })) || Entry.find_by(default_scope)
         record ||= Bulkrax.object_factory.find(identifier)
-      # NameError for if ActiveFedora isn't installed
-      rescue NameError, ActiveFedora::ObjectNotFoundError, Bulkrax::ObjectFactoryInterface::ObjectNotFoundError
+      rescue Bulkrax::ObjectFactoryInterface::ObjectNotFoundError
         record = nil
       end
 
@@ -31,11 +31,17 @@ module Bulkrax
 
     private
 
-    # An entry whose record is of another model failed to import, so it has
-    # no record to relate.
+    # Another row's id, in a sheet whose ids only link its rows (CsvParser#record_row_ids), names that row
+    def row_ids_of(importer_id)
+      @row_ids ||= {}
+      @row_ids[importer_id] ||= Importer.find(importer_id).parser_fields['row_ids'] || {}
+    end
+
+    # An entry whose record is of another model, or whose row's id names no
+    # record, failed to import, so it has no record to relate.
     def entry_record(entry)
       entry.factory.find
-    rescue Bulkrax::ObjectFactoryInterface::ModelMismatchError
+    rescue Bulkrax::ObjectFactoryInterface::ModelMismatchError, Bulkrax::ObjectFactoryInterface::ObjectNotFoundError
       nil
     end
   end

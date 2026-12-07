@@ -4,6 +4,7 @@ module Bulkrax
   # rubocop:disable Metrics/ClassLength
   class ObjectFactory < ObjectFactoryInterface
     include Bulkrax::FileFactory
+    include Bulkrax::Lockable
 
     ##
     # @!group Class Method Interface
@@ -12,9 +13,8 @@ module Bulkrax
     # @note This does not save either object.  We need to do that in another
     #       loop.  Why?  Because we might be adding many items to the parent.
     def self.add_child_to_parent_work(parent:, child:)
-      return true if parent.ordered_members.to_a.include?(child)
-
-      parent.ordered_members << child
+      parent.ordered_members << child unless parent.ordered_members.to_a.include?(child)
+      parent
     end
 
     def self.add_resource_to_collection(collection:, resource:, user:)
@@ -26,6 +26,19 @@ module Bulkrax
 
     def self.update_index_for_file_sets_of(resource:)
       resource.file_sets.each(&:update_index) if resource.respond_to?(:file_sets)
+    end
+
+    def self.visibility_values(resource:)
+      # hydra-access-controls counts an embargo as in force through its release day, which import rejects as not in the future
+      embargo_in_force = resource.try(:under_embargo?) && resource.embargo_release_date.to_date.future?
+      return policy_columns(:embargo, during: resource.visibility_during_embargo, date: resource.embargo_release_date, after: resource.visibility_after_embargo) if embargo_in_force
+      return policy_columns(:lease, during: resource.visibility_during_lease, date: resource.lease_expiration_date, after: resource.visibility_after_lease) if resource.try(:active_lease?)
+      # A lapsed embargo or lease that still holds the record at its during visibility (Hyrax's enforced?) has not been
+      # released yet, and Hyrax will give the record its after visibility when it is
+      return { 'visibility' => resource.visibility_after_embargo } if resource.try(:embargo_release_date).present? && resource.visibility == resource.visibility_during_embargo.to_s && resource.visibility_after_embargo.present?
+      return { 'visibility' => resource.visibility_after_lease } if resource.try(:lease_expiration_date).present? && resource.visibility == resource.visibility_during_lease.to_s && resource.visibility_after_lease.present?
+
+      { 'visibility' => resource.visibility }
     end
 
     ##
@@ -70,6 +83,15 @@ module Bulkrax
       properties.reject { |prop| Bulkrax.reserved_properties.include?(prop) }
     end
 
+    def self.export_values(values)
+      # ActiveTriples::Relation does not respond to #to_ary, so Array.wrap would not unwrap it
+      values.is_a?(ActiveTriples::Relation) ? values.to_a : values
+    end
+
+    def self.export_value(value)
+      value.is_a?(ActiveTriples::Resource) ? value.to_uri.to_s : value
+    end
+
     #  Unused admin set included to support flexible contexts in the Valkyrie version
     def self.field_multi_value?(field:, model:, admin_set_id: nil) # rubocop:disable Lint/UnusedMethodArgument
       return false unless field_supported?(field: field, model: model)
@@ -88,6 +110,10 @@ module Bulkrax
       return [] unless resource.respond_to?(:file_sets)
 
       resource.file_sets
+    end
+
+    def self.works_holding(file_set:)
+      file_set.in_works
     end
 
     ##
@@ -204,10 +230,21 @@ module Bulkrax
       obj = find
       raise ObjectFactoryInterface::ObjectNotFoundError, "Object not found to delete" unless obj
 
+      remove_file_set_from_parent(obj) if klass == Bulkrax.file_model_class
       obj.delete(eradicate: true)
     end
 
     private
+
+    def remove_file_set_from_parent(file_set)
+      parent = file_set.parent
+      return unless parent.respond_to?(:ordered_members)
+
+      om = parent.ordered_members.to_a
+      om.delete(file_set)
+      parent.ordered_members = om
+      parent.save
+    end
 
     # @param [Hash] attrs the attributes to put in the environment
     # @return [Hyrax::Actors::Environment]
@@ -271,12 +308,44 @@ module Bulkrax
     end
 
     def update_file_set(attrs)
+      work = row_parent_to_attach
       file_set_attrs = attrs.slice(*object.attributes.keys)
       actor = ::Hyrax::Actors::FileSetActor.new(object, @user)
       attrs['remote_files']&.each do |remote_file|
         handle_remote_file(remote_file: remote_file, actor: actor)
       end
       actor.update_metadata(file_set_attrs)
+      attach_to_row_parent(actor, work, attrs) if work
+    end
+
+    # Raises before the update when another work holds the file set
+    def row_parent_to_attach
+      parent_reference = Array(attributes[related_parents_parsed_mapping]).first
+      work = find_record(parent_reference, importer_run_id).last if parent_reference.present?
+      work if work && needs_attaching?(work)
+    end
+
+    def needs_attaching?(work)
+      holders = self.class.works_holding(file_set: object)
+      return false if holders.any? { |holder| holder.id == work.id }
+      raise StandardError, "#{source_identifier_value}: this file set belongs to #{holders.first.id}; a file set can't belong to more than one work" if holders.any?
+
+      true
+    end
+
+    # A row that stopped after Hyrax saved its file set and queued its file, but before attaching it,
+    # left the file set without its work
+    def attach_to_row_parent(actor, work, attrs)
+      # Hyrax's actor locks the work but appends without checking membership, so two runs of the row at once
+      # would both add the file set
+      acquire_lock_for(object.id) do
+        next unless needs_attaching?(work)
+
+        # Gives the file set the work's visibility without saving it, and ignores a failed save of the work
+        actor.attach_to_work(work, attrs)
+        object.save! if object.changed?
+        raise StandardError, "#{source_identifier_value}: could not attach this file set to #{work.id}" if needs_attaching?(work)
+      end
     end
 
     def handle_remote_file(remote_file:, actor:)

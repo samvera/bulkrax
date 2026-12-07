@@ -22,7 +22,7 @@ RSpec.describe Bulkrax::CsvTemplate::FieldAnalyzer do
     let(:schema_analyzer) { instance_double(Bulkrax::CsvTemplate::SchemaAnalyzer) }
 
     before do
-      allow(Bulkrax::CsvTemplate::ModelLoader).to receive(:determine_klass_for)
+      allow(Bulkrax::FactoryClassFinder).to receive(:resolve)
         .with('Work').and_return(work_klass)
       allow(Bulkrax::CsvTemplate::SchemaAnalyzer).to receive(:new)
         .with(klass: work_klass, admin_set_id: nil).and_return(schema_analyzer)
@@ -45,7 +45,8 @@ RSpec.describe Bulkrax::CsvTemplate::FieldAnalyzer do
                                'Work' => {
                                  'properties' => ['title', 'creator', 'date_created', 'rights_statement'],
                                  'required_terms' => ['title', 'creator'],
-                                 'controlled_vocab_terms' => ['rights_statement', 'resource_type']
+                                 'controlled_vocab_terms' => ['rights_statement', 'resource_type'],
+                                 'true_false_terms' => []
                                }
                              })
       end
@@ -77,7 +78,8 @@ RSpec.describe Bulkrax::CsvTemplate::FieldAnalyzer do
                                'Work' => {
                                  'properties' => ['title', 'creator', 'subject', 'description'],
                                  'required_terms' => ['title', 'creator'],
-                                 'controlled_vocab_terms' => ['rights_statement', 'resource_type']
+                                 'controlled_vocab_terms' => ['rights_statement', 'resource_type'],
+                                 'true_false_terms' => []
                                }
                              })
       end
@@ -105,8 +107,8 @@ RSpec.describe Bulkrax::CsvTemplate::FieldAnalyzer do
         expect(analyzer.field_list.size).to eq(1)
       end
 
-      it 'does not call ModelLoader or SchemaAnalyzer' do
-        expect(Bulkrax::CsvTemplate::ModelLoader).not_to receive(:determine_klass_for)
+      it 'does not resolve the model or call SchemaAnalyzer' do
+        expect(Bulkrax::FactoryClassFinder).not_to receive(:resolve)
         expect(Bulkrax::CsvTemplate::SchemaAnalyzer).not_to receive(:new)
 
         analyzer.find_or_create_field_list_for(model_name: model_name)
@@ -115,7 +117,7 @@ RSpec.describe Bulkrax::CsvTemplate::FieldAnalyzer do
 
     context 'when model class cannot be determined' do
       before do
-        allow(Bulkrax::CsvTemplate::ModelLoader).to receive(:determine_klass_for)
+        allow(Bulkrax::FactoryClassFinder).to receive(:resolve)
           .with('UnknownModel').and_return(nil)
       end
 
@@ -148,7 +150,7 @@ RSpec.describe Bulkrax::CsvTemplate::FieldAnalyzer do
           .with(klass: work_klass, admin_set_id: nil).and_return(schema_analyzer)
 
         # Setup for Collection
-        allow(Bulkrax::CsvTemplate::ModelLoader).to receive(:determine_klass_for)
+        allow(Bulkrax::FactoryClassFinder).to receive(:resolve)
           .with('Collection').and_return(collection_klass)
         allow(collection_klass).to receive(:respond_to?).and_return(false)
         allow(collection_klass).to receive(:respond_to?).with(:schema).and_return(true)
@@ -294,7 +296,7 @@ RSpec.describe Bulkrax::CsvTemplate::FieldAnalyzer do
 
     before do
       # Setup Work
-      allow(Bulkrax::CsvTemplate::ModelLoader).to receive(:determine_klass_for)
+      allow(Bulkrax::FactoryClassFinder).to receive(:resolve)
         .with('Work').and_return(work_klass)
       allow(work_klass).to receive(:respond_to?).and_return(false)
       allow(work_klass).to receive(:respond_to?).with(:schema).and_return(true)
@@ -307,7 +309,7 @@ RSpec.describe Bulkrax::CsvTemplate::FieldAnalyzer do
         .and_return(['rights_statement', 'resource_type'])
 
       # Setup Collection
-      allow(Bulkrax::CsvTemplate::ModelLoader).to receive(:determine_klass_for)
+      allow(Bulkrax::FactoryClassFinder).to receive(:resolve)
         .with('Collection').and_return(collection_klass)
       allow(collection_klass).to receive(:respond_to?).and_return(false)
       allow(collection_klass).to receive(:respond_to?).with(:schema).and_return(false)

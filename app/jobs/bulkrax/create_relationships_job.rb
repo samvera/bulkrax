@@ -38,12 +38,14 @@ module Bulkrax
     #
     # @see https://github.com/scientist-softserv/louisville-hyku/commit/128a9ef
     class_attribute :update_child_records_works_file_sets, default: false
-    class_attribute :max_failure_count, default: 5
+    class_attribute :max_failure_count, default: 6
     # The size of bulkrax_pending_relationships.status_message on databases
     # that enforce string limits, such as MySQL.
     STATUS_MESSAGE_LIMIT = 255
 
     include DynamicRecordLookup
+    # It's not certain that Hyrax's lock works, so resources are also reloaded before they are updated
+    include Bulkrax::Lockable
 
     queue_as Bulkrax.config.ingest_queue_name
 
@@ -77,10 +79,15 @@ module Bulkrax
         # - works know both their children (file_sets and child works) in member_ids
         # - works and collections know their parents (collections) in member_of_collection_ids
         # We need to handle the two differently by locking the records appropriately to avoid race condition errors.
-        if parent_record.is_a?(Bulkrax.collection_model_class)
-          process_parent_as_collection(parent_record: parent_record, parent_identifier: parent_identifier)
-        else
-          process_parent_as_work(parent_record: parent_record, parent_identifier: parent_identifier)
+        begin
+          if Bulkrax.collection_model_class && parent_record.is_a?(Bulkrax.collection_model_class)
+            process_parent_as_collection(parent_record: parent_record, parent_identifier: parent_identifier)
+          else
+            process_parent_as_work(parent_record: parent_record, parent_identifier: parent_identifier)
+          end
+        rescue Lockable::RecordLockedError => e
+          @number_of_failures += 1
+          @errors << e
         end
       else
         @number_of_failures = 1
@@ -88,8 +95,9 @@ module Bulkrax
       end
 
       if @errors.present?
-        parent_entry&.set_status_info(@errors.last, importer_run)
         failure_count += 1
+        # Waiting on a lock isn't a failure until the retries run out
+        parent_entry&.set_status_info(@errors.last, importer_run) unless failure_count < max_failure_count && @errors.all?(Lockable::RecordLockedError)
 
         if failure_count < max_failure_count
           reschedule(
@@ -113,29 +121,6 @@ module Bulkrax
     # rubocop:enable Metrics/MethodLength
 
     private
-
-    ##
-    # We can use Hyrax's lock manager when we have one available.
-    # However it's not certain that this is actually working, so to be
-    # as safe as possible, we will reload resources before we update.
-    if Bulkrax.hyrax_loaded?
-      include Hyrax::Lockable
-
-      def conditionally_acquire_lock_for(*args, &block)
-        if Bulkrax.use_locking?
-          acquire_lock_for(*args, &block)
-        else
-          yield
-        end
-      end
-    else
-      # Otherwise, we're providing no meaningful lock manager at this time.
-      def acquire_lock_for(*)
-        yield
-      end
-
-      alias conditionally_acquire_lock_for acquire_lock_for
-    end
 
     # When the parent is a collection, we save the relationship on each child.
     # The parent does not need to be saved, as the relationship is stored on the child.
@@ -306,7 +291,8 @@ module Bulkrax
     end
 
     def reschedule(**kargs)
-      CreateRelationshipsJob.set(wait: 10.minutes).perform_later(**kargs)
+      wait = @errors&.all?(Lockable::RecordLockedError) ? Lockable.retry_wait(kargs[:failure_count]) : 10.minutes
+      CreateRelationshipsJob.set(wait: wait).perform_later(**kargs)
     end
   end
 end

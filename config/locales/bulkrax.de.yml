@@ -91,6 +91,10 @@ de:
           public: Öffentlich
       browse_everything:
         add_cloud_files: Cloud-Dateien hinzufügen
+      create_new_records:
+        heading: "Daten aus einer anderen Quelle"
+        hint: "Wenn Sie Daten aus einer anderen Quelle importieren (zum Beispiel den Export einer anderen Website), aktivieren Sie das Kontrollkästchen, damit die IDs nicht als vorhandene Datensätze gesucht werden. Neue Zeilen werden zu neuen Datensätzen, und bereits importierte Zeilen werden aktualisiert. Die IDs dienen nur dazu, Zeilen mit ihren übergeordneten oder untergeordneten Elementen zu verbinden."
+        label: "Daten aus externer Quelle importieren"
       csv:
         add_csv_to_import: 'CSV- oder ZIP-Datei zum Import hinzufügen:'
         add_files_hint: Wählen Sie die hochzuladenden Dateien aus. Die Dateinamen müssen eindeutig sein und in einer Spalte namens „Datei“ in der beigefügten CSV-Datei referenziert werden.
@@ -155,13 +159,26 @@ de:
           override_rights_statement: Wenn diese Option aktiviert ist, wird immer die ausgewählte Rechteanweisung verwendet. Wenn sie deaktiviert ist, wird dc:rights aus dem Datensatz verwendet und der angegebene Wert nur dann, wenn dc:rights leer ist.
           thumbnail_url_html: |
             <p>
-              Die Thumbnail-URL ermöglicht die Verwendung einfacher Vorlagen und das Ersetzen beliebiger Informationen in der URL. Zum Beispiel:
+              Die Thumbnail-URL wird so verwendet, wie sie eingegeben wurde, oder sie kann Felder aus jedem
+              geernteten Datensatz benennen. Die Namen sind die Elementnamen im Feed: <code>{field:NAME}</code>
+              liest die Metadaten des Datensatzes, <code>{header:NAME}</code> liest den OAI-Header. Zum Beispiel:
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{field:dc:identifier}?size=L
             </p>
             <p>
-               http://commons.ptsem.edu/?cover=<%= record.header.identifier.split(':').last %>&size=L
+              https://images.example.org/thumb/{header:identifier | split(":", -1)}?size=L
+            </p>
+            <p>
+              Ein Name darf nur in einem Pfadsegment oder in einem Abfragewert vorkommen; Schema, Host und
+              Port müssen wörtlich angegeben werden, und jeder Wert wird für Sie URL-codiert. Die
+              Einstellung muss eine http- oder https-URL sein, auch wenn sie kein Feld benennt. Um nur
+              einen Teil eines Wertes zu verwenden, fügen Sie <code>|</code> und eine Umwandlung hinzu:
+              <code>{header:identifier | split(":", -1)}</code> ist der letzte durch Doppelpunkt
+              getrennte Teil des Identifikators. Datensätze ohne das genannte Feld werden ohne Thumbnail
+              importiert. ERB wie &lt;&#37;= identifier.split(':').last &#37;&gt; wird nicht mehr
+              unterstützt und wird abgelehnt; ein Importer mit einer solchen Einstellung lässt seine
+              Einträge fehlschlagen, bis die Einstellung geändert wird.
             </p>
         labels:
           set: Menge (Quelle)
@@ -217,6 +234,7 @@ de:
           remove_file: Datei entfernen
           render_error: Die Validierung wurde abgeschlossen, die Ergebnisse konnten jedoch nicht angezeigt werden. Bitte versuchen Sie es erneut.
           review_admin_set: 'Admin-Set:'
+          review_deletions: "Zu löschende Datensätze: %{count}"
           review_first_n_records: erste %{count} Datensätze
           review_limit: 'Limit:'
           review_name: 'Name:'
@@ -225,6 +243,8 @@ de:
           review_total: "%{total} Gesamt — %{collections} Sammlungen, %{works} Werke, %{file_sets} Dateisätze"
           review_visibility: 'Sichtweite:'
           server_error: Bei der Validierung ist ein Serverfehler aufgetreten. Bitte versuchen Sie es erneut oder kontaktieren Sie den Support.
+          deleting_record_badge: "löschen"
+          deleting_record_title: "Diese Zeile löscht den vorhandenen Datensatz"
           existing_record_badge: vorhanden
           existing_record_title: Dieser Datensatz ist bereits im Repository vorhanden und wird beim Import verknüpft.
           shared_badge: geteilt
@@ -347,6 +367,17 @@ de:
               suggestion: "Überprüfen Sie das kontrollierte Vokabular auf gültige Begriffe."
           critical_errors: Kritische Fehler müssen vor dem Import behoben werden.
           did_you_mean: Meinten Sie "%{suggestion}"?
+          deleted_record_reference_validator:
+            errors:
+              message: "'%{value}' wird durch diesen Import gelöscht, daher kann diese Zeile nicht damit verknüpft werden."
+              suggestion: "Entfernen Sie '%{value}' aus dem Wert für %{field} in dieser Zeile, oder behalten Sie diesen Datensatz."
+          delete_record_validator:
+            errors:
+              message: "Kein vorhandener Datensatz entspricht '%{value}', daher hat diese Zeile nichts zu löschen."
+              suggestion: "Korrigieren Sie den Wert für %{field} oder entfernen Sie den Löschwert aus dieser Zeile."
+            warnings:
+              message: "'%{value}' entspricht einem vorhandenen Datensatz, daher wird diese Zeile ihn löschen."
+              suggestion: "Falls Sie diesen Datensatz nicht löschen wollten, entfernen Sie den Löschwert aus dieser Zeile."
           duplicate_identifier_validator:
             errors:
               message: "Doppelter %{field} '%{value}' — erscheint auch in Zeile %{original_row}."
@@ -411,6 +442,45 @@ de:
             message_column_empty: "Kein Modell angegeben — alle Zeilen werden als '%{default_work_type}' importiert."
             suggestion_column_empty: "Fügen Sie Modellwerte in die 'model'-Spalte Ihrer CSV-Datei ein, wenn Sie für einige Zeilen einen anderen Werktyp verwenden möchten."
             suggestion_column_missing: "Fügen Sie Ihrer CSV-Datei eine 'model'-Spalte hinzu, wenn Sie für einige Zeilen einen anderen Werktyp verwenden möchten."
+          file_set_files_validator:
+            errors:
+              more_than_one_file:
+                message: "Diese Dateisatz-Zeile enthält %{value} Dateien; eine Dateisatz-Zeile nimmt nur eine Datei auf."
+                suggestion: "Geben Sie eine Datei pro Dateisatz-Zeile an, oder geben Sie mehrere Dateien in einer Werk-Zeile an, die für jede Datei einen Dateisatz anlegt."
+          true_false_validator:
+            errors:
+              message: "\"%{value}\" in %{field} ist weder wahr noch falsch."
+              suggestion: "Verwenden Sie true oder false, yes oder no bzw. 1 oder 0. Eine leere Zelle bedeutet false."
+          visibility_validator:
+            errors:
+              unknown_visibility:
+                message: "Die Sichtbarkeit \"%{value}\" ist nicht open, authenticated, restricted, embargo oder lease."
+                suggestion: "Verwenden Sie einen dieser Werte oder lassen Sie die Zelle leer, um die Standardsichtbarkeit zu verwenden."
+              unknown_collection_visibility:
+                message: "Die Sichtbarkeit \"%{value}\" ist nicht open, authenticated oder restricted, die einzigen Sichtbarkeiten, die eine Sammlung annimmt."
+                suggestion: "Verwenden Sie einen dieser Werte oder lassen Sie die Zelle leer, um die Sichtbarkeit des Imports zu verwenden."
+              unknown_visibility_during_embargo:
+                message: "Die Sichtbarkeit während des Embargos ist \"%{value}\", nicht open, authenticated oder restricted."
+                suggestion: "Setzen Sie visibility_during_embargo auf die Sichtbarkeit, die das Objekt bis zum Ende des Embargos hat."
+              past_embargo_date:
+                message: "Das Freigabedatum des Embargos %{value} liegt nicht nach dem heutigen Tag."
+                suggestion: "Verwenden Sie ein Freigabedatum nach dem heutigen Tag oder eine Sichtbarkeit ohne Embargo."
+              invalid_embargo_date:
+                message: "Das Freigabedatum des Embargos %{value} ist kein Datum."
+                suggestion: "Schreiben Sie das Datum im Format YYYY-MM-DD."
+              unknown_visibility_during_lease:
+                message: "Die Sichtbarkeit während des Leasings ist \"%{value}\", nicht open, authenticated oder restricted."
+                suggestion: "Setzen Sie visibility_during_lease auf die Sichtbarkeit, die das Objekt bis zum Ende des Leasings hat."
+              past_lease_date:
+                message: "Das Ablaufdatum des Leasings %{value} liegt nicht nach dem heutigen Tag."
+                suggestion: "Verwenden Sie ein Ablaufdatum nach dem heutigen Tag oder eine Sichtbarkeit ohne Leasing."
+              invalid_lease_date:
+                message: "Das Ablaufdatum des Leasings %{value} ist kein Datum."
+                suggestion: "Schreiben Sie das Datum im Format YYYY-MM-DD."
+          remove_and_rerun_validator:
+            warnings:
+              message: "'%{value}' entspricht einem vorhandenen Datensatz, daher wird diese Zeile ihn löschen und erneut importieren."
+              suggestion: "Falls Sie den Datensatz direkt aktualisieren wollten, entfernen Sie den Wert für remove_and_rerun aus dieser Zeile."
           required_field_validator:
             errors:
               message: "Das Feld '%{field}' ist erforderlich, ist aber für diese Zeile leer."

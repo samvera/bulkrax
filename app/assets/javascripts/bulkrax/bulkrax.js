@@ -17,7 +17,7 @@ function setupGlobalListeners() {
     // Update the modal's content. We'll use jQuery here, but you could use a data binding library or other methods instead.
     var modal = $(this);
     modal.find('a').each(function() {
-      this.href = this.href.replace(/\d+\?/, recipient + '?');
+      this.href = this.href.replace(/(\/entries\/)\d+/, '$1' + recipient);
     });
     return true;
   });

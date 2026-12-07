@@ -93,6 +93,10 @@ en:
         add_cloud_files: Add Cloud Files
         errors:
           missing_destination_context: This cloud file download is missing required destination information and can no longer be safely processed. Please re-select the file and try the import again.
+      create_new_records:
+        heading: Data from another source
+        hint: When importing data from another source (such as another site's export), check the box so the ids aren't looked up as existing records. New rows become new records, and rows imported before are updated. The ids are only used to connect rows to their parents or children.
+        label: Import data from external source
       csv:
         add_csv_to_import: 'Add CSV or ZIP File to Import:'
         add_files_hint: Choose files to upload. The filenames must be unique, and the filenames must be referenced in a column called 'file' in the accompanying CSV file.
@@ -157,13 +161,24 @@ en:
           override_rights_statement: If checked, always use the selected rights statement. If unchecked, use dc:rights from the record and only use the provided value if dc:rights is blank.
           thumbnail_url_html: |
             <p>
-              The Thumbnail URL allows for basic templating and substitution on any identified information in to the url. For example:
+              The Thumbnail URL is used as written, or it can name fields from each harvested record.
+              Names are the element names in the feed: <code>{field:NAME}</code> reads the record's
+              metadata and <code>{header:NAME}</code> reads the OAI header. For example:
             </p>
             <p>
-              http://commons.ptsem.edu/?cover=&lt;&#37;= identifier.split(':').last &#37;&gt;&amp;size=L
+              https://images.example.org/thumb/{field:dc:identifier}?size=L
             </p>
             <p>
-              http://commons.ptsem.edu/?cover=&lt;&#37;= record.header.identifier.split(':').last &#37;&gt;&amp;size=L
+              https://images.example.org/thumb/{header:identifier | split(":", -1)}?size=L
+            </p>
+            <p>
+              A name may only appear in a path segment or a query value; the scheme, host and port must
+              be literal, and each value is URL encoded for you. Whether or not it names a field, the
+              setting must be an http or https URL. To use part of a value, add <code>|</code> and a
+              transform: <code>{header:identifier | split(":", -1)}</code> is the last colon-separated
+              piece of the identifier. Records without the named field are imported without a thumbnail.
+              ERB such as &lt;&#37;= identifier.split(':').last &#37;&gt; is no longer supported and is
+              rejected; an importer that still has one fails its entries until the setting is changed.
             </p>
         labels:
           set: Set (source)
@@ -219,6 +234,7 @@ en:
           remove_file: Remove file
           render_error: Validation completed but results could not be displayed. Please try again.
           review_admin_set: 'Admin Set:'
+          review_deletions: 'Records to delete: %{count}'
           review_first_n_records: first %{count} records
           review_limit: 'Limit:'
           review_name: 'Name:'
@@ -227,6 +243,8 @@ en:
           review_total: "%{total} total — %{collections} collections, %{works} works, %{file_sets} file sets"
           review_visibility: 'Visibility:'
           server_error: Server error during validation. Please try again or contact support.
+          deleting_record_badge: delete
+          deleting_record_title: This row deletes the existing record
           existing_record_badge: existing
           existing_record_title: This record already exists in the repository and will be linked during import
           shared_badge: shared
@@ -349,6 +367,17 @@ en:
               suggestion: Check the controlled vocabulary for valid terms.
           critical_errors: Critical errors must be fixed before import.
           did_you_mean: Did you mean "%{suggestion}"?
+          deleted_record_reference_validator:
+            errors:
+              message: "'%{value}' is deleted by this import, so this row cannot be related to it."
+              suggestion: "Remove '%{value}' from this row's %{field} value, or keep that record."
+          delete_record_validator:
+            errors:
+              message: "No existing record matches '%{value}', so this row has nothing to delete."
+              suggestion: "Correct the %{field} value, or remove the delete value from this row."
+            warnings:
+              message: "'%{value}' matches an existing record, so this row will delete it."
+              suggestion: "If you did not intend to delete this record, remove the delete value from this row."
           duplicate_identifier_validator:
             errors:
               message: "Duplicate %{field} '%{value}' — also appears in row %{original_row}."
@@ -413,6 +442,45 @@ en:
             warnings:
               message: "No model specified — this row will be imported as '%{default_work_type}'."
               suggestion: "Specify a model value in the 'model' column for this row if you want to use a different work type."
+          file_set_files_validator:
+            errors:
+              more_than_one_file:
+                message: "This file set row lists %{value} files; a file set row takes one."
+                suggestion: "List one file per file set row, or list several files on a work row, which makes a file set for each."
+          true_false_validator:
+            errors:
+              message: '"%{value}" in %{field} is neither true nor false.'
+              suggestion: "Use true or false, yes or no, or 1 or 0. An empty cell means false."
+          visibility_validator:
+            errors:
+              unknown_visibility:
+                message: 'The visibility "%{value}" is not open, authenticated, restricted, embargo or lease.'
+                suggestion: "Use one of those values, or leave the cell blank to use the default visibility."
+              unknown_collection_visibility:
+                message: 'The visibility "%{value}" is not open, authenticated or restricted, the only visibilities a collection takes.'
+                suggestion: "Use one of those values, or leave the cell blank to use the importer's visibility."
+              unknown_visibility_during_embargo:
+                message: 'The visibility during the embargo is "%{value}", not open, authenticated or restricted.'
+                suggestion: "Set visibility_during_embargo to the visibility the item has until the embargo ends."
+              past_embargo_date:
+                message: "The embargo release date %{value} is not after today."
+                suggestion: "Use a release date after today, or a visibility without an embargo."
+              invalid_embargo_date:
+                message: "The embargo release date %{value} is not a date."
+                suggestion: "Write the date as YYYY-MM-DD."
+              unknown_visibility_during_lease:
+                message: 'The visibility during the lease is "%{value}", not open, authenticated or restricted.'
+                suggestion: "Set visibility_during_lease to the visibility the item has until the lease ends."
+              past_lease_date:
+                message: "The lease expiration date %{value} is not after today."
+                suggestion: "Use an expiration date after today, or a visibility without a lease."
+              invalid_lease_date:
+                message: "The lease expiration date %{value} is not a date."
+                suggestion: "Write the date as YYYY-MM-DD."
+          remove_and_rerun_validator:
+            warnings:
+              message: "'%{value}' matches an existing record, so this row will delete it and import it again."
+              suggestion: "If you meant to update the record in place, remove the remove_and_rerun value from this row."
           required_field_validator:
             errors:
               message: "Field '%{field}' is required but is empty for this row."

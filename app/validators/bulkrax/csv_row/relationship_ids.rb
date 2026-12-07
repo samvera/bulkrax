@@ -13,12 +13,29 @@ module Bulkrax
 
       # `base_value` is the row's already-resolved relationship cell, kept so
       # callers that build records without a matching raw_row column still work.
-      def self.ids(base_value, raw_row, columns, split_pattern)
+      # `row_ids` maps another row's id cell to its source identifier, for a sheet whose ids only link its rows.
+      def self.ids(base_value, raw_row, columns, split_pattern, row_ids = {})
         pattern = Bulkrax::SplitPatternCoercion.coerce(split_pattern)
         cells = [base_value] + (raw_row || {}).select { |header, _| Bulkrax::FieldResolver.header_for_any?(header, columns) }.values
 
         cells.flat_map { |cell| pattern ? cell.to_s.split(pattern) : [cell.to_s] }
-             .map(&:strip).reject(&:blank?).uniq
+             .map(&:strip).reject(&:blank?).map { |id| row_ids.fetch(id, id) }.uniq
+      end
+
+      # A relationship to a row this import deletes: import writes no pending
+      # relationship for it (ImportBehavior#parent_jobs), so it is never made.
+      def self.deleted_reference_error(record, row_index, column, value)
+        scope = 'bulkrax.importer.guided_import.validation.deleted_record_reference_validator.errors'
+        {
+          row: row_index,
+          source_identifier: record[:source_identifier],
+          severity: 'error',
+          category: 'deleted_record_reference',
+          column: column,
+          value: value,
+          message: I18n.t("#{scope}.message", value: value),
+          suggestion: I18n.t("#{scope}.suggestion", value: value, field: column)
+        }
       end
     end
   end
