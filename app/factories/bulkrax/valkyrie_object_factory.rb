@@ -458,14 +458,9 @@ module Bulkrax
       raise ObjectFactoryInterface::ObjectNotFoundError, "Object not found to delete" unless obj
 
       return destroy_file_set(obj, user) if obj.file_set?
+      return destroy_with_relations(obj, user) if obj.collection?
 
-      file_sets_to_delete_first(obj).each { |file_set| destroy_file_set(file_set, user) } unless obj.collection?
-      remove_from_relations(obj, user)
-      # Another delete may be unlinking this record under its lock, and its save would bring the record back to Solr
-      acquire_lock_for(obj.id.to_s) do
-        obj = self.class.find(obj.id)
-        destroy_transaction_for(obj, user).call(obj).value!
-      end
+      destroy_work(obj, user)
     end
 
     def run!
@@ -966,32 +961,99 @@ module Bulkrax
       raise "Failed to create Hyrax::UploadedFile for #{file_name}: #{e.message}"
     end
 
-    # Hyrax's own delete, with the step args its controllers pass. Hyrax 4's work and
-    # collection deletes lack some of these steps, and step args for a missing step raise.
-    def destroy_transaction_for(obj, user)
-      name, steps = if obj.file_set?
-                      ['file_set.destroy', %w[file_set.remove_from_work file_set.delete]]
-                    elsif obj.collection?
-                      ['collection_resource.destroy', %w[collection_resource.delete collection_resource.remove_from_membership]]
-                    else
-                      ['work_resource.destroy', %w[work_resource.delete work_resource.delete_all_file_sets]]
-                    end
-      transaction = transactions[name]
-      transaction.with_step_args(**(steps & transaction.steps).index_with { { user: user } })
+    # Hyrax's own delete, giving the user to every step that takes one, including steps other gems add.
+    # A step given an argument it doesn't take raises.
+    def destroy_transaction_for(obj, user, without: [])
+      name = if obj.file_set?
+               'file_set.destroy'
+             elsif obj.collection?
+               'collection_resource.destroy'
+             else
+               'work_resource.destroy'
+             end
+      transaction = transactions[name].dup
+      transaction.steps -= without
+      steps_taking_user = transaction.steps.select { |step| takes_user?(transaction.container[step]) }
+      transaction.with_step_args(**steps_taking_user.index_with { { user: user } })
     end
 
-    # Deleted the way a file set row is. Hyrax 4's work delete leaves a work's file sets in place,
-    # and Hyrax after 5.3.1 leaves one that is also in another work listed there, so on Hyrax 5
-    # only those go first and Hyrax's own delete handles the rest.
-    def file_sets_to_delete_first(work)
-      file_sets = Hyrax.custom_queries.find_child_file_sets(resource: work).to_a
-      return file_sets unless transactions['work_resource.destroy'].steps.include?('work_resource.delete_all_file_sets')
+    # A Proc's or Method's own call method reports only a rest parameter, not the keywords it declares. A decorator
+    # passing **options through to super is looked past, to the call it decorates.
+    def takes_user?(step)
+      callable = step.is_a?(Proc) || step.is_a?(Method) ? step : step.method(:call)
+      loop do
+        parameters = callable.parameters
+        return true if parameters.any? { |type, param| param == :user && %i[key keyreq].include?(type) }
+        return false unless parameters.any? { |type, _| type == :keyrest }
+        return true unless callable.respond_to?(:super_method) && callable.super_method
 
-      file_sets.select { |file_set| parent_ids_of(file_set).size > 1 }
+        callable = callable.super_method
+      end
+    end
+
+    # Hyrax 4's work delete leaves its file sets to a listener that skips Hyrax's file set delete. Hyrax 5's deletes
+    # them under the work's lock, which a work with many file sets outlasts (Hyrax never renews it), letting another
+    # job save the deleted work back; so they go first, outside that lock, once the work has left its parents, whose
+    # locks can time out. Hyrax 5.4's own work delete, failing partway, unlinks the file sets it deleted; so does
+    # this, for a failure anywhere after they go.
+    def destroy_work(work, user)
+      remove_from_relations(work, user)
+      existing_members(work).select(&:file_set?).each { |file_set| destroy_child_file_set(file_set, work, user) }
+      destroy_with_relations(work, user)
+    rescue StandardError => e
+      unlink_missing_members_after(e, work.id, user)
+      raise
+    end
+
+    # The original failure is the one raised, even when the work's lock can't be taken again for the repair
+    def unlink_missing_members_after(error, work_id, user)
+      acquire_lock_for(work_id.to_s) { unlink_missing_members(work_id, user) }
+    rescue StandardError => repair_error
+      Rails.logger.error("Could not unlink deleted file sets from #{work_id} after #{error.class}: #{repair_error.message}")
+    end
+
+    def destroy_with_relations(obj, user)
+      remove_from_relations(obj, user)
+      # Another delete may be unlinking this record under its lock, and its save would bring the record back to Solr
+      acquire_lock_for(obj.id.to_s) do
+        obj = self.class.find(obj.id)
+        # The work still lists the file sets deleted without leaving it, and Hyrax's delete would look them up
+        obj.member_ids = existing_members(obj).map(&:id) unless obj.collection?
+        destroy_transaction_for(obj, user).call(obj).value!
+      end
+    end
+
+    def unlink_missing_members(work_id, user)
+      work = Hyrax.query_service.find_by(id: work_id)
+      member_ids = work.member_ids.map(&:to_s)
+      missing_ids = member_ids - existing_members(work).map { |member| member.id.to_s }
+      return if missing_ids.empty?
+
+      work.member_ids = member_ids - missing_ids
+      work.rendering_ids = work.rendering_ids.reject { |id| missing_ids.include?(id.to_s) } if work.respond_to?(:rendering_ids)
+      work.representative_id = nil if missing_ids.include?(work.representative_id.to_s)
+      work.thumbnail_id = nil if missing_ids.include?(work.thumbnail_id.to_s)
+      Hyrax.publisher.publish('object.metadata.updated', object: Hyrax.persister.save(resource: work), user: user)
+    rescue Valkyrie::Persistence::ObjectNotFoundError
+      nil
+    end
+
+    # A delete that failed partway leaves its work listing deleted file sets, which find_members raises on in some adapters
+    def existing_members(work)
+      Hyrax.query_service.find_many_by_ids(ids: work.member_ids)
     end
 
     def destroy_file_set(file_set, user)
       with_locks_on(parent_ids_of(file_set)) { destroy_transaction_for(file_set, user).call(file_set).value! }
+    end
+
+    # A file set only in the work being deleted is not removed from it first, as Hyrax 5.4's own work delete
+    # does: saving the work just before deleting it would only reindex it and queue events for a deleted
+    # record. A file set also in another work is deleted as a file set row is, so the other work drops it.
+    def destroy_child_file_set(file_set, work, user)
+      return destroy_file_set(file_set, user) unless parent_ids_of(file_set) == [work.id.to_s]
+
+      destroy_transaction_for(file_set, user, without: ['file_set.remove_from_work']).call(file_set).value!
     end
 
     # Hyrax's delete saves the parent work without a lock, so two deletes in one import
@@ -1006,11 +1068,11 @@ module Bulkrax
       acquire_lock_for(ids.first) { with_locks_on(ids.drop(1), &block) }
     end
 
-    # Hyrax's delete saves a work's parent works and a collection's members without a
-    # lock, and a large delete outlasts a lock held around all of it. So each one is
-    # locked and read again on its own first, as CreateRelationshipsJob adds members,
-    # leaving Hyrax's delete nothing to save. One deleted meanwhile is skipped. These
-    # locks are taken one at a time, never while holding another, so they can't deadlock.
+    # Hyrax 5 saves a deleted work's parent works (Hyrax 4 leaves them listing it)
+    # and a deleted collection's members (on every Hyrax) without a lock, and a large delete outlasts a lock
+    # held around all of it. So each one is locked and read again on its own first, as CreateRelationshipsJob
+    # adds members, leaving Hyrax's delete nothing to save. One deleted meanwhile is skipped. These locks are
+    # taken one at a time, never while holding another, so they can't deadlock.
     def remove_from_relations(obj, user)
       related = if obj.collection?
                   Hyrax.custom_queries.find_members_of(collection: obj)

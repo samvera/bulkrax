@@ -1370,7 +1370,9 @@ module Bulkrax
                                                           thumbnail_id: file_set.id, representative_id: file_set.id))
         end
 
-        before { delete_record(file_set, on_lock: ->(id) { retitle(id) }) }
+        before do
+          delete_record(file_set, on_lock: ->(id) { retitle(id) })
+        end
 
         it 'locks its work, and keeps a change another job saved to the work meanwhile' do
           expect(locked_ids).to eq [work.id.to_s]
@@ -1449,10 +1451,8 @@ module Bulkrax
 
         before { delete_record(work, on_lock: ->(id) { retitle(id) }) }
 
-        it "locks the parent work, then the work, and keeps a change another job saved to the parent meanwhile; " \
-           "on Hyrax 4, whose work delete leaves file sets, it locks the work for its file set first" do
-          hyrax_deletes_file_sets = Hyrax::Transactions::Container['work_resource.destroy'].steps.include?('work_resource.delete_all_file_sets')
-          expect(locked_ids).to eq((hyrax_deletes_file_sets ? [] : [work.id.to_s]) + [parent_work.id.to_s, work.id.to_s])
+        it "locks the parent work, then the work, and keeps a change another job saved to the parent meanwhile" do
+          expect(locked_ids).to eq [parent_work.id.to_s, work.id.to_s]
           expect(reloaded(parent_work).title).to eq ['changed meanwhile']
         end
 
@@ -1463,6 +1463,42 @@ module Bulkrax
         end
 
         it 'deletes the work and its file set' do
+          expect { reloaded(work) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError)
+          expect { reloaded(file_set) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError)
+        end
+      end
+
+      context 'with a work that has several file sets' do
+        let(:file_sets) { %w[first second].map { |title| Hyrax.persister.save(resource: Hyrax::FileSet.new(title: [title])) } }
+        let!(:work) { Hyrax.persister.save(resource: WorkResource.new(title: ['work'], member_ids: file_sets.map(&:id))) }
+        let(:file_sets_left_at_the_lock) { [] }
+
+        before do
+          delete_record(work, on_lock: ->(_id) { file_sets_left_at_the_lock << Hyrax.query_service.find_all_of_model(model: Hyrax::FileSet).count })
+        end
+
+        it "deletes its file sets before taking the work's lock, so the work's own delete has none left" do
+          expect(locked_ids).to eq [work.id.to_s]
+          expect(file_sets_left_at_the_lock).to eq [0]
+        end
+
+        it 'does not save or reindex the work for each file set it is about to lose' do
+          expect(Hyrax.publisher).not_to have_received(:publish).with('object.metadata.updated', hash_including(object: having_attributes(id: work.id)))
+        end
+
+        it 'deletes the work and its file sets' do
+          expect { reloaded(work) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError)
+          file_sets.each { |file_set| expect { reloaded(file_set) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError) }
+        end
+      end
+
+      context 'with a work that still lists a file set an earlier, failed delete of it removed' do
+        let(:file_set) { Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['left'])) }
+        let!(:work) { Hyrax.persister.save(resource: WorkResource.new(title: ['work'], member_ids: [Valkyrie::ID.new('already-deleted'), file_set.id])) }
+
+        before { delete_record(work) }
+
+        it 'deletes the work and its remaining file set' do
           expect { reloaded(work) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError)
           expect { reloaded(file_set) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError)
         end
@@ -1485,10 +1521,188 @@ module Bulkrax
           delete_record(work)
         end
 
+        it 'locks both its works for the file set, then the work' do
+          expect(locked_ids).to eq [work.id.to_s, other_work.id.to_s].sort + [work.id.to_s]
+        end
+
         it 'removes the deleted file set from the other work and publishes that work' do
           expect(reloaded(other_work).member_ids).to be_empty
           expect(Hyrax.publisher).to have_received(:publish)
             .with('object.metadata.updated', hash_including(object: having_attributes(id: other_work.id, member_ids: [])))
+        end
+      end
+
+      context "when another gem adds steps to Hyrax's file set delete" do
+        let(:file_set) { Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['first'])) }
+        let!(:work) { Hyrax.persister.save(resource: WorkResource.new(title: ['work'], member_ids: [file_set.id])) }
+        let(:users_given) { [] }
+        let(:resources_given) { [] }
+        let(:step_taking_a_user) do
+          given = users_given
+          Class.new { define_method(:call) { |resource, user: nil| given << user && Dry::Monads::Success(resource) } }.new
+        end
+        let(:step_taking_no_user) do
+          given = resources_given
+          Class.new { define_method(:call) { |resource| given << resource.id && Dry::Monads::Success(resource) } }.new
+        end
+
+        let(:lambda_step_requiring_a_user) do
+          given = users_given
+          ->(resource, user:) { given << user && Dry::Monads::Success(resource) }
+        end
+
+        before do
+          allow(Hyrax::Transactions::Container).to receive(:[]).and_call_original
+          allow(Hyrax::Transactions::Container).to receive(:[]).with('file_set.taking_a_user').and_return(step_taking_a_user)
+          allow(Hyrax::Transactions::Container).to receive(:[]).with('file_set.taking_no_user').and_return(step_taking_no_user)
+          allow(Hyrax::Transactions::Container).to receive(:[]).with('file_set.lambda_requiring_a_user').and_return(lambda_step_requiring_a_user)
+          allow(Hyrax::Transactions::Container).to receive(:[]).with('file_set.destroy').and_wrap_original do |original, name|
+            transaction = original.call(name)
+            transaction.steps = %w[file_set.taking_a_user file_set.taking_no_user file_set.lambda_requiring_a_user] + transaction.steps
+            transaction
+          end
+        end
+
+        it "gives the importing user to a file set row's steps that take one, lambdas included" do
+          delete_record(file_set)
+
+          expect(users_given).to eq([user, user])
+          expect(resources_given).to eq([file_set.id])
+        end
+
+        it "gives the importing user to a deleted work's file sets' steps that take one, lambdas included" do
+          delete_record(work)
+
+          expect(users_given).to eq([user, user])
+          expect(resources_given).to eq([file_set.id])
+        end
+      end
+
+      context "when another gem decorates Hyrax's file set delete steps with pass-through keywords" do
+        let(:file_set) { Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['first'])) }
+        let(:users_given) { [] }
+        let(:resources_given) { [] }
+        let(:pass_through) do
+          Module.new do
+            def call(resource, **options)
+              super
+            end
+          end
+        end
+        let(:decorated_step_taking_a_user) do
+          given = users_given
+          Class.new { define_method(:call) { |resource, user: nil| given << user && Dry::Monads::Success(resource) } }.prepend(pass_through).new
+        end
+        let(:decorated_step_taking_no_user) do
+          given = resources_given
+          Class.new { define_method(:call) { |resource| given << resource.id && Dry::Monads::Success(resource) } }.prepend(pass_through).new
+        end
+        let(:step_taking_any_keyword) do
+          given = users_given
+          Class.new { define_method(:call) { |resource, **options| given << options[:user] && Dry::Monads::Success(resource) } }.new
+        end
+
+        before do
+          Hyrax.persister.save(resource: WorkResource.new(title: ['work'], member_ids: [file_set.id]))
+          allow(Hyrax::Transactions::Container).to receive(:[]).and_call_original
+          allow(Hyrax::Transactions::Container).to receive(:[]).with('file_set.decorated_taking_a_user').and_return(decorated_step_taking_a_user)
+          allow(Hyrax::Transactions::Container).to receive(:[]).with('file_set.decorated_taking_no_user').and_return(decorated_step_taking_no_user)
+          allow(Hyrax::Transactions::Container).to receive(:[]).with('file_set.taking_any_keyword').and_return(step_taking_any_keyword)
+          allow(Hyrax::Transactions::Container).to receive(:[]).with('file_set.destroy').and_wrap_original do |original, name|
+            transaction = original.call(name)
+            transaction.steps = %w[file_set.decorated_taking_a_user file_set.decorated_taking_no_user file_set.taking_any_keyword] + transaction.steps
+            transaction
+          end
+        end
+
+        it 'gives the importing user to a step whose decorated call takes one, and to a step taking any keyword' do
+          delete_record(file_set)
+
+          expect(users_given).to eq([user, user])
+        end
+
+        it 'gives no user to a step whose decorated call takes none' do
+          delete_record(file_set)
+
+          expect(resources_given).to eq([file_set.id])
+        end
+      end
+
+      context "with a work whose second file set fails to delete after its first was deleted" do
+        let(:file_sets) { %w[first second].map { |title| Hyrax.persister.save(resource: Hyrax::FileSet.new(title: [title])) } }
+        let!(:work) do
+          Hyrax.persister.save(resource: WorkResource.new(title: ['work'], member_ids: file_sets.map(&:id),
+                                                          thumbnail_id: file_sets.first.id, representative_id: file_sets.first.id))
+        end
+        let(:step_failing_on_the_second) do
+          Class.new { define_method(:call) { |resource| resource.title == ['second'] ? Dry::Monads::Failure(:failed) : Dry::Monads::Success(resource) } }.new
+        end
+
+        before do
+          allow(Hyrax::Transactions::Container).to receive(:[]).and_call_original
+          allow(Hyrax::Transactions::Container).to receive(:[]).with('file_set.failing_on_the_second').and_return(step_failing_on_the_second)
+          allow(Hyrax::Transactions::Container).to receive(:[]).with('file_set.destroy').and_wrap_original do |original, name|
+            transaction = original.call(name)
+            transaction.steps = ['file_set.failing_on_the_second'] + transaction.steps
+            transaction
+          end
+        end
+
+        it 'fails, leaving the work without the deleted file set, as its thumbnail or as its representative' do
+          expect { delete_record(work) }.to raise_error(Dry::Monads::UnwrapError)
+
+          expect(reloaded(work)).to have_attributes(member_ids: [file_sets.last.id], thumbnail_id: nil, representative_id: nil)
+          expect(Hyrax.publisher).to have_received(:publish)
+            .with('object.metadata.updated', hash_including(object: having_attributes(id: work.id, member_ids: [file_sets.last.id]), user: user))
+        end
+
+        it "raises the file set's failure when the work is deleted meanwhile" do
+          expect { delete_record(work, on_lock: ->(_id) { Hyrax.persister.delete(resource: work) }) }.to raise_error(Dry::Monads::UnwrapError)
+        end
+
+        it "raises the file set's failure when the work's lock times out for the repair" do
+          work_lock_times_out = ->(id) { raise Bulkrax::Lockable::RecordLockedError, 'timed out' if id == work.id.to_s }
+
+          expect { delete_record(work, on_lock: work_lock_times_out) }.to raise_error(Dry::Monads::UnwrapError)
+        end
+      end
+
+      context "with a work whose parent work's lock times out" do
+        let(:file_set) { Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['first'])) }
+        let!(:work) { Hyrax.persister.save(resource: WorkResource.new(title: ['work'], member_ids: [file_set.id])) }
+        let!(:parent_work) { Hyrax.persister.save(resource: WorkResource.new(title: ['parent'], member_ids: [work.id])) }
+        let(:parent_lock_times_out) do
+          ->(id) { raise Bulkrax::Lockable::RecordLockedError, 'timed out' if id == parent_work.id.to_s }
+        end
+
+        it 'fails before deleting any of its file sets' do
+          expect { delete_record(work, on_lock: parent_lock_times_out) }.to raise_error(Bulkrax::Lockable::RecordLockedError)
+
+          expect(reloaded(work).member_ids).to eq [file_set.id]
+          expect(reloaded(file_set)).to be_present
+        end
+      end
+
+      context "with a work whose own lock times out after its file sets were deleted" do
+        let(:file_set) { Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['first'])) }
+        let!(:work) do
+          Hyrax.persister.save(resource: WorkResource.new(title: ['work'], member_ids: [file_set.id],
+                                                          thumbnail_id: file_set.id, representative_id: file_set.id))
+        end
+        let(:first_work_lock_times_out) do
+          timed_out = false
+          lambda do |id|
+            next if timed_out || id != work.id.to_s
+
+            timed_out = true
+            raise Bulkrax::Lockable::RecordLockedError, 'timed out'
+          end
+        end
+
+        it 'fails, leaving the work without the deleted file set, as its thumbnail or as its representative' do
+          expect { delete_record(work, on_lock: first_work_lock_times_out) }.to raise_error(Bulkrax::Lockable::RecordLockedError)
+
+          expect(reloaded(work)).to have_attributes(member_ids: [], thumbnail_id: nil, representative_id: nil)
         end
       end
 
