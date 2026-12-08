@@ -1371,6 +1371,7 @@ module Bulkrax
         end
 
         before do
+          hide_const('Hyrax::LockedWorkSaver')
           delete_record(file_set, on_lock: ->(id) { retitle(id) })
         end
 
@@ -1510,6 +1511,7 @@ module Bulkrax
         let!(:other_work) { Hyrax.persister.save(resource: WorkResource.new(title: ['other'], member_ids: [file_set.id])) }
 
         before do
+          hide_const('Hyrax::LockedWorkSaver')
           # Hyrax after 5.3.1 deletes a work's file sets without unlinking them from other works; this suite runs released Hyrax
           allow(Hyrax::Transactions::Container).to receive(:[]).and_call_original
           allow(Hyrax::Transactions::Container).to receive(:[]).with('work_resource.delete_all_file_sets').and_return(
@@ -1737,6 +1739,7 @@ module Bulkrax
         let(:file_set) { Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['shared'])) }
 
         before do
+          hide_const('Hyrax::LockedWorkSaver')
           Hyrax.persister.save(resource: WorkResource.new(id: 'b-work', title: ['b'], member_ids: [file_set.id]))
           Hyrax.persister.save(resource: WorkResource.new(id: 'a-work', title: ['a'], member_ids: [file_set.id]))
           delete_record(file_set)
@@ -1744,6 +1747,29 @@ module Bulkrax
 
         it 'locks a-work before b-work, though it finds b-work first' do
           expect(locked_ids).to eq %w[a-work b-work]
+        end
+      end
+
+      context "when Hyrax locks a file set's works itself while removing it from them" do
+        let(:file_sets) { %w[first second].map { |title| Hyrax.persister.save(resource: Hyrax::FileSet.new(title: [title])) } }
+        let!(:work) { Hyrax.persister.save(resource: WorkResource.new(title: ['work'], member_ids: file_sets.map(&:id))) }
+
+        before { stub_const('Hyrax::LockedWorkSaver', Class.new) }
+
+        it "deletes a file set without taking its work's lock, which Hyrax would wait out" do
+          delete_record(file_sets.first)
+
+          expect(locked_ids).to be_empty
+          expect(reloaded(work).member_ids).to eq [file_sets.last.id]
+        end
+
+        it 'deletes a work whose file set is also in another work, locking only the emptied work' do
+          other_work = Hyrax.persister.save(resource: WorkResource.new(title: ['other'], member_ids: [file_sets.first.id]))
+          delete_record(work)
+
+          expect(locked_ids).to eq [work.id.to_s]
+          expect { reloaded(work) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError)
+          expect(reloaded(other_work).member_ids).to be_empty
         end
       end
     end
