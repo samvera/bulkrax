@@ -1044,7 +1044,14 @@ module Bulkrax
     end
 
     def destroy_file_set(file_set, user)
-      with_locks_on(parent_ids_of(file_set)) { destroy_transaction_for(file_set, user).call(file_set).value! }
+      parent_ids = hyrax_locks_file_set_parents? ? [] : parent_ids_of(file_set)
+      with_locks_on(parent_ids) { destroy_transaction_for(file_set, user).call(file_set).value! }
+    end
+
+    # Hyrax with LockedWorkSaver locks each parent work itself while removing a file set from it. Its locks
+    # can't be taken twice, so holding them around that would make it wait for ours to expire.
+    def hyrax_locks_file_set_parents?
+      defined?(Hyrax::LockedWorkSaver).present?
     end
 
     # A file set only in the work being deleted is not removed from it first, as Hyrax 5.4's own work delete
@@ -1056,8 +1063,8 @@ module Bulkrax
       destroy_transaction_for(file_set, user, without: ['file_set.remove_from_work']).call(file_set).value!
     end
 
-    # Hyrax's delete saves the parent work without a lock, so two deletes in one import
-    # could each save a stale copy of it. Locked in id order, so they can't deadlock.
+    # Unless hyrax_locks_file_set_parents?, Hyrax saves a file set's parent work without a lock, so two
+    # deletes in one import could each save a stale copy of it. Locked in id order, so they can't deadlock.
     def parent_ids_of(obj)
       Hyrax.query_service.find_parents(resource: obj).map { |parent| parent.id.to_s }.uniq.sort
     end
@@ -1068,7 +1075,7 @@ module Bulkrax
       acquire_lock_for(ids.first) { with_locks_on(ids.drop(1), &block) }
     end
 
-    # Hyrax 5 saves a deleted work's parent works (Hyrax 4 leaves them listing it)
+    # Hyrax 5 saves a deleted work's parent works (without LockedWorkSaver; Hyrax 4 leaves them listing it)
     # and a deleted collection's members (on every Hyrax) without a lock, and a large delete outlasts a lock
     # held around all of it. So each one is locked and read again on its own first, as CreateRelationshipsJob
     # adds members, leaving Hyrax's delete nothing to save. One deleted meanwhile is skipped. These locks are
