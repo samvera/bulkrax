@@ -364,8 +364,6 @@ module Bulkrax
           Bulkrax.config.filesystem_files_path, new_import_file_path, allow_absolute: true, require_file: true
         )
 
-        puts "new_import_file_path: #{new_import_file_path}"
-
         FileUtils.mv(
             current_upload_file,
             new_import_file_path,
