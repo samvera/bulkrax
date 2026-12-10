@@ -343,6 +343,43 @@ module Bulkrax
       [file, relative_filename, target_file]
     end
 
+    def move_csv_to_ingest_directory(files, upload_file, importer)
+      # /mnt/hyrax/uploads/10_20230929154530/bulkrax_local.csv
+      # to
+      # /mnt/volume/ingest_files/bulkrax_local.csv
+      # move uploaded file .csv to the same directory as the other "cloud" files.
+      # Check the filesystem path is valid and matches config.filesystem_files_path.
+      if files.present? && !files.first.nil?
+        current_upload_file = upload_file.file
+        file_name = File.basename(current_upload_file)
+        cloud_files = files.first.second["url"]
+        # cloud_files_path = File.expand_path(cloud_files.split('/')[2...-1].join('/'))
+        uri = Addressable::URI.parse(cloud_files)
+        raise Bulkrax::UnsafeCloudSourceError, 'Filesystem ingest requires a local file URL' unless uri.scheme == 'file'
+        cloud_files_path = File.dirname(URI::DEFAULT_PARSER.unescape(uri.path.to_s))
+        new_import_file_path = File.join(cloud_files_path, "#{importer.id}_#{SecureRandom.uuid}_#{file_name}")
+        
+        raise Bulkrax::UnsafePathError, 'Filesystem ingest root must be configured' if Bulkrax.config.filesystem_files_path.blank?
+        new_import_file_path = Bulkrax::SafePath.confine!(
+          Bulkrax.config.filesystem_files_path, new_import_file_path, allow_absolute: true, require_file: true
+        )
+
+        puts "new_import_file_path: #{new_import_file_path}"
+
+        FileUtils.mv(
+            current_upload_file,
+            new_import_file_path,
+            force: true,
+            verbose: true
+          )
+        
+        new_import_file_path
+      else
+        # current_upload_file
+        write_import_file(upload_file)
+      end
+    end
+
     # export methods
 
     def write_files
@@ -620,8 +657,12 @@ module Bulkrax
     def files_dir
       @files_dir ||= begin
         has_attachments_zip = parser_fields['attachments_zip_path'].present? && zip_file?(parser_fields['attachments_zip_path'])
-        base = zip? || has_attachments_zip ? unzipped_path : File.dirname(import_file_path)
-        File.join(base, 'files')
+        base = zip? || has_attachments_zip ? importer_unzip_path : File.dirname(import_file_path)
+        if Bulkrax.config.bypass_download_cloud_files? && !zip? && !has_attachments_zip
+          base
+        else
+          File.join(base, 'files')
+        end
       end
     end
 
