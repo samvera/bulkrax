@@ -344,7 +344,7 @@ module Bulkrax
     end
 
     def move_csv_to_ingest_directory(files, upload_file, importer)
-      # /mnt/hyrax/uploads/10_20230929154530/bulkrax_local.csv 
+      # /mnt/hyrax/uploads/10_20230929154530/bulkrax_local.csv
       # to
       # /mnt/volume/ingest_files/bulkrax_local.csv
       # move uploaded file .csv to the same directory as the other "cloud" files.
@@ -363,6 +363,8 @@ module Bulkrax
         new_import_file_path = Bulkrax::SafePath.confine!(
           Bulkrax.config.filesystem_files_path, new_import_file_path, allow_absolute: true, require_file: true
         )
+
+        puts "new_import_file_path: #{new_import_file_path}"
 
         FileUtils.mv(
             current_upload_file,
