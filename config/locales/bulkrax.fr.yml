@@ -123,7 +123,7 @@ fr:
         update_and_import_hint: Mettez à jour les valeurs dans le formulaire d'importation et exécutez l'importateur pour la première fois.
         update_and_re_harvest_hint: Mettez à jour les valeurs dans le formulaire d'importation et recréez tous les éléments à partir de la source.
         update_and_replace_files_hint: Mettez à jour les valeurs dans le formulaire d'importation et les métadonnées. Supprimez complètement tous les fichiers associés aux œuvres pour cet importateur et recréez-les intégralement.
-        update_metadata_and_files_hint: Mettez à jour les valeurs dans le formulaire d'importation ainsi que les métadonnées et les fichiers de toutes les œuvres. Créez de nouvelles versions des fichiers et conservez les anciennes.
+        update_metadata_and_files_hint: Mettez à jour les valeurs dans le formulaire d'importation ainsi que les métadonnées et les fichiers de toutes les œuvres. Un fichier portant le même nom qu'un fichier de l'œuvre le remplace ; l'ancien fichier est conservé comme version si le stockage gère les versions. Les autres fichiers sont ajoutés, et les fichiers qui ne figurent plus dans le CSV sont conservés.
         update_metadata_hint: Mettez à jour les valeurs dans le formulaire d'importation et les métadonnées de toutes les œuvres. Ne modifiez aucun fichier.
         update_only_hint: Mettez à jour uniquement les valeurs du formulaire d'importation. N'importez pas les métadonnées ni les fichiers des œuvres ou des collections.
         update_only_no_update_hint: Mettez à jour uniquement les valeurs du formulaire d'importation. Ne modifiez pas les métadonnées ni les fichiers des œuvres ou des collections.

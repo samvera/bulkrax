@@ -123,7 +123,7 @@ it:
         update_and_import_hint: Aggiornare i valori nel modulo di importazione ed eseguire l'importazione per la prima volta.
         update_and_re_harvest_hint: Aggiornare i valori nel modulo di importazione e ricreare tutti gli elementi dalla sorgente.
         update_and_replace_files_hint: Aggiorna i valori nel modulo di importazione e aggiorna i metadati. Rimuove completamente tutti i file allegati ai lavori per questo importatore e ricrea i file da zero.
-        update_metadata_and_files_hint: Aggiorna i valori nel modulo di importazione e aggiorna i metadati e i file per tutte le opere. Crea nuove versioni dei file e conserva quelle precedenti.
+        update_metadata_and_files_hint: Aggiorna i valori nel modulo di importazione e aggiorna i metadati e i file per tutte le opere. Un file con lo stesso nome di uno dei file dell'opera lo sostituisce; il file precedente viene conservato come versione se l'archiviazione supporta le versioni. Gli altri file vengono aggiunti e i file non più elencati nel CSV vengono mantenuti.
         update_metadata_hint: Aggiorna i valori nel modulo di importazione e aggiorna i metadati per tutte le opere. Non aggiornare alcun file.
         update_only_hint: Aggiornare solo i valori nel modulo di importazione. Non importare metadati o file per opere o raccolte.
         update_only_no_update_hint: Aggiornare solo i valori nel modulo di importazione. Non aggiornare metadati o file per opere o raccolte.

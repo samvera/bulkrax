@@ -998,6 +998,222 @@ module Bulkrax
       end
     end
 
+    describe 'updating a work whose row lists files, in a run that updates files' do
+      include_context 'with the Valkyrie memory adapter'
+
+      let(:user) { create(:user) }
+      let(:dir) { Dir.mktmpdir }
+      let!(:file_set_a) { file_set_with_original('a.png') }
+      let!(:file_set_b) { file_set_with_original('b.png') }
+      let!(:work) do
+        Hyrax.persister.save(resource: WorkResource.new(title: ['work'], depositor: user.user_key, member_ids: [file_set_a.id, file_set_b.id]))
+      end
+      let(:replaced) { [] }
+      let(:remote_url) { 'https://example.com/files/b.png' }
+
+      before do
+        # Hyrax's lock manager needs Redis
+        allow_any_instance_of(Hyrax::LockManager).to receive(:lock).and_yield # rubocop:disable RSpec/AnyInstance
+      end
+
+      after { FileUtils.rm_rf(dir) }
+
+      def file_set_with_original(name)
+        file_set = Hyrax.persister.save(resource: Hyrax::FileSet.new(title: [name]))
+        original = Hyrax.persister.save(resource: Hyrax::FileMetadata.new(file_set_id: file_set.id, original_filename: name,
+                                                                          pcdm_use: [Hyrax::FileMetadata::Use::ORIGINAL_FILE]))
+        file_set.file_ids = [original.id]
+        Hyrax.persister.save(resource: file_set)
+      end
+
+      def new_file(name, folder: '.', content: "new #{name}")
+        FileUtils.mkdir_p(File.join(dir, folder))
+        File.join(dir, folder, name).tap { |path| File.write(path, content) }
+      end
+
+      def build_factory(update_files: true, stub_replacement: true, **row)
+        attributes = { 'title' => ['work'] }.merge(row)
+        described_class.new(attributes: attributes, source_identifier_value: 'work-1', work_identifier: :bulkrax_identifier,
+                            work_identifier_search_field: 'bulkrax_identifier_tesim', user: user, klass: WorkResource).tap do |factory|
+          factory.instance_variable_set(:@object, work)
+          factory.update_files = update_files
+          next unless stub_replacement
+          allow(factory).to receive(:replace_original_file) do |file_set, path, name|
+            replaced << [file_set.id, name, File.read(path)]
+            file_set
+          end
+        end
+      end
+
+      def update_work(**row)
+        build_factory(**row).tap { |factory| factory.send(:update) }
+      end
+
+      def reloaded(resource)
+        Hyrax.query_service.find_by(id: resource.id)
+      end
+
+      it "replaces each same-named file set's file, in whatever order the row lists them, without adding file sets" do
+        expect { update_work('file' => [new_file('b.png'), new_file('a.png')]) }.not_to change(Hyrax::UploadedFile, :count)
+
+        expect(replaced).to eq [[file_set_b.id, 'b.png', 'new b.png'], [file_set_a.id, 'a.png', 'new a.png']]
+        expect(reloaded(work).member_ids).to eq [file_set_a.id, file_set_b.id]
+      end
+
+      it "adds a file the work has no file set for, leaving the file sets the row doesn't list" do
+        expect { update_work('file' => [new_file('c.png')]) }.to change(Hyrax::UploadedFile, :count).by(1)
+
+        expect(replaced).to be_empty
+        expect(reloaded(work).member_ids).to include(file_set_a.id, file_set_b.id)
+      end
+
+      it 'replaces a file set once when the row names its file twice, and adds the other copy' do
+        expect { update_work('file' => [new_file('a.png', folder: 'first'), new_file('a.png', folder: 'second')]) }
+          .to change(Hyrax::UploadedFile, :count).by(1)
+
+        expect(replaced).to eq [[file_set_a.id, 'a.png', 'new a.png']]
+      end
+
+      it 'replaces a file set once when the row names the same path twice, and adds the other copy' do
+        path = new_file('a.png')
+
+        expect { update_work('file' => [path, path]) }.to change(Hyrax::UploadedFile, :count).by(1)
+        expect(replaced).to eq [[file_set_a.id, 'a.png', 'new a.png']]
+      end
+
+      it 'matches a file whose name the upload stored with its spaces and punctuation replaced, and stores the new file the same way' do
+        file_set_c = file_set_with_original('My_Photo__1_.png')
+        Hyrax.persister.save(resource: work.tap { |w| w.member_ids += [file_set_c.id] })
+
+        expect { update_work('file' => [new_file('My Photo (1).png')]) }.not_to change(Hyrax::UploadedFile, :count)
+        expect(replaced).to eq [[file_set_c.id, 'My_Photo__1_.png', 'new My Photo (1).png']]
+      end
+
+      it 'matches a file whose stored name kept its spaces and punctuation' do
+        file_set_c = file_set_with_original('My Photo (1).png')
+        Hyrax.persister.save(resource: work.tap { |w| w.member_ids += [file_set_c.id] })
+
+        expect { update_work('file' => [new_file('My Photo (1).png')]) }.not_to change(Hyrax::UploadedFile, :count)
+        expect(replaced).to eq [[file_set_c.id, 'My_Photo__1_.png', 'new My Photo (1).png']]
+      end
+
+      it "leaves the work's files as they were when the row's metadata is invalid" do
+        expect { update_work('file' => [new_file('a.png')], 'based_near' => ['not-a-uri']) }.to raise_error(/based_near/)
+        expect(replaced).to be_empty
+      end
+
+      it "leaves the work's files as they were when the work's update fails" do
+        factory = build_factory('file' => [new_file('a.png')])
+        allow(factory).to receive(:perform_transaction_for).and_raise(StandardError, 'update failed')
+
+        expect { factory.send(:update) }.to raise_error('update failed')
+        expect(replaced).to be_empty
+      end
+
+      it "leaves the work's files as they were when one of the row's remote files fails to download" do
+        factory = build_factory('file' => [new_file('a.png')], 'remote_files' => [{ 'url' => remote_url, 'file_name' => 'b.png' }])
+        allow(factory).to receive(:download_file).with(remote_url).and_raise(StandardError, 'download failed')
+
+        expect { factory.send(:update) }.to raise_error('download failed')
+        expect(replaced).to be_empty
+      end
+
+      it "replaces a same-named file set's file with a remote file, downloading only that one" do
+        factory = build_factory('file' => [], 'remote_files' => [{ 'url' => remote_url, 'file_name' => 'b.png' }])
+        allow(factory).to receive(:download_file).with(remote_url).and_return(new_file('b.png'))
+
+        expect { factory.send(:update) }.not_to change(Hyrax::UploadedFile, :count)
+        expect(replaced).to eq [[file_set_b.id, 'b.png', 'new b.png']]
+      end
+
+      it "gives a remote file listed after a replaced file its own name and url" do
+        remote_file = { 'url' => 'https://example.com/files/c.png', 'file_name' => 'c.png' }
+        factory = build_factory('file' => [new_file('a.png')], 'remote_files' => [remote_file])
+        allow(factory).to receive(:download_file).and_return(new_file('c.png'))
+        file_set_params = nil
+        allow(factory).to receive(:prep_fileset_content).and_wrap_original do |original, *args|
+          original.call(*args).tap { |_uploads, params| file_set_params = params }
+        end
+
+        factory.send(:update)
+
+        expect(file_set_params).to contain_exactly(hash_including(filename: 'c.png', 'import_url' => remote_file['url']))
+      end
+
+      it "raises rather than pair uploads with the wrong files when a replaced path isn't among the row's files" do
+        factory = build_factory('file' => [new_file('a.png')])
+        allow(factory.file_set_factory_inner_workings).to receive(:replaced_paths).and_return(['/elsewhere/a.png'])
+
+        expect { factory.send(:prep_fileset_content, {}) }.to raise_error(StandardError, %r{/elsewhere/a.png was replaced but isn't among the row's files})
+      end
+
+      context 'with files in disk storage' do
+        let(:storage_dir) { Dir.mktmpdir }
+        let(:storage) { Valkyrie::Storage::Disk.new(base_path: storage_dir) }
+        let!(:file_set_a) { stored_file_set('a.png') }
+        let!(:file_set_b) { stored_file_set('My Photo (1).png') }
+
+        before do
+          Valkyrie::StorageAdapter.register(storage, :bulkrax_spec_disk)
+          allow(Hyrax).to receive(:storage_adapter).and_return(storage)
+          allow(Hyrax.index_adapter).to receive(:save)
+        end
+
+        after do
+          Valkyrie::StorageAdapter.unregister(:bulkrax_spec_disk)
+          FileUtils.rm_rf(storage_dir)
+        end
+
+        def stored_file_set(name)
+          file_set = Hyrax.persister.save(resource: Hyrax::FileSet.new(title: [name]))
+          File.open(new_file(name, folder: 'old', content: "old #{name}")) do |io|
+            Hyrax::ValkyrieUpload.file(io: io, filename: name, file_set: file_set, user: user, storage_adapter: storage)
+          end
+          reloaded(file_set)
+        end
+
+        def stored_originals(file_set)
+          Hyrax.custom_queries.find_many_file_metadata_by_use(resource: reloaded(file_set), use: Hyrax::FileMetadata::Use::ORIGINAL_FILE).to_a
+        end
+
+        def stored_bytes(file_metadata)
+          storage.find_by(id: file_metadata.file_identifier).read
+        end
+
+        it "replaces the file set's file where storage keeps the new file in the old file's place" do
+          update_work(stub_replacement: false, 'file' => [new_file('a.png')])
+
+          originals = stored_originals(file_set_a)
+          expect(originals.map(&:original_filename)).to eq ['a.png']
+          expect(stored_bytes(originals.first)).to eq 'new a.png'
+          expect(reloaded(work).member_ids).to eq [file_set_a.id, file_set_b.id]
+        end
+
+        it "replaces the file set's file and deletes the old file where the new one is stored elsewhere" do
+          old_identifier = stored_originals(file_set_b).first.file_identifier
+
+          update_work(stub_replacement: false, 'file' => [new_file('My Photo (1).png')])
+
+          originals = stored_originals(file_set_b)
+          expect(originals.map(&:original_filename)).to eq ['My_Photo__1_.png']
+          expect(stored_bytes(originals.first)).to eq 'new My Photo (1).png'
+          expect { storage.find_by(id: old_identifier) }.to raise_error(Valkyrie::StorageAdapter::FileNotFound)
+        end
+
+        it 'deletes the old file without a transaction for it, as on Hyrax 4' do
+          allow(described_class.transactions).to receive(:key?).and_call_original
+          allow(described_class.transactions).to receive(:key?).with('file_metadata.destroy').and_return(false)
+          old_original = stored_originals(file_set_b).first
+
+          update_work(stub_replacement: false, 'file' => [new_file('My Photo (1).png')])
+
+          expect(stored_originals(file_set_b).map(&:original_filename)).to eq ['My_Photo__1_.png']
+          expect { storage.find_by(id: old_original.file_identifier) }.to raise_error(Valkyrie::StorageAdapter::FileNotFound)
+          expect { Hyrax.query_service.find_by(id: old_original.id) }.to raise_error(Valkyrie::Persistence::ObjectNotFoundError)
+        end
+      end
+    end
+
     describe '.add_child_to_parent_work' do
       include_context 'with the Valkyrie memory adapter'
 
