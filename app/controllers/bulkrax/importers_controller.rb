@@ -403,7 +403,7 @@ module Bulkrax
             @importer.parser_fields['metadata_only'] = false
       if params[:commit] == 'Update Metadata and Files'
         @importer.parser_fields['update_files'] = true
-      elsif params[:commit] == ('Update and Replace Files' || 'Update and Re-Harvest All Items')
+      elsif ['Update and Replace Files', 'Update and Re-Harvest All Items'].include?(params[:commit])
         @importer.parser_fields['replace_files'] = true
       elsif params[:commit] == 'Remove and Rerun'
         @importer.parser_fields['remove_and_rerun'] = true

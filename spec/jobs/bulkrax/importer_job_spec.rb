@@ -41,6 +41,48 @@ module Bulkrax
       end
     end
 
+    describe 'an importer saved to replace files' do
+      before do
+        importer.parser_fields['replace_files'] = true
+        importer.save!
+        allow(importer).to receive(:import_objects)
+      end
+
+      context 'with an OAI importer' do
+        before do
+          allow(parser).to receive(:collections).and_return(response)
+          allow(parser.collections).to receive(:count).and_return(collections_count)
+        end
+
+        it 'stops replacing files from a scheduled harvest on' do
+          importer_job.perform(importer.id, true)
+
+          expect(importer.reload.replace_files).to be false
+        end
+
+        it 'keeps replacing files on the run the re-harvest started' do
+          importer_job.perform(importer.id)
+
+          expect(importer.reload.replace_files).to be true
+        end
+      end
+
+      context 'with a CSV importer' do
+        let(:importer) { FactoryBot.create(:bulkrax_importer_csv) }
+
+        before do
+          allow(Bulkrax::Importer).to receive(:find).with(importer.id).and_return(importer)
+          allow(importer).to receive(:valid_import?).and_return(true)
+        end
+
+        it 'keeps replacing files on a scheduled run' do
+          importer_job.perform(importer.id, true)
+
+          expect(importer.reload.replace_files).to be true
+        end
+      end
+    end
+
     describe 'failed job' do
       let(:importer) { FactoryBot.create(:bulkrax_importer_csv_bad) }
 
