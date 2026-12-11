@@ -660,9 +660,9 @@ module Bulkrax
           expect(importer.reload.parser_fields['partial_import_file_path']).to be_present
         end
 
-        it 'invokes Bulkrax::ImporterJob' do
-          expect(Bulkrax::ImporterJob).to receive(:perform_later).exactly(1).times
+        it 'queues a corrections run of Bulkrax::ImporterJob' do
           importer = FactoryBot.create(:bulkrax_importer_csv_failed, user: current_user)
+          expect(Bulkrax::ImporterJob).to receive(:perform_later).with(importer.id, corrected_entries: true).exactly(1).times
           post :upload_corrected_entries_file, params: { importer_id: importer.to_param, importer: file_upload_params }, session: valid_session
         end
 

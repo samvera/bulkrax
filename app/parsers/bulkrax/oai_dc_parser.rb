@@ -99,7 +99,7 @@ module Bulkrax
         count_and_submit(index, work: true) { submit_job(new_entry, record, 'work') }
       end
     rescue StandardError => e
-      set_status_info(e)
+      set_status_info(e, importer.started_run)
     end
 
     def create_file_sets; end

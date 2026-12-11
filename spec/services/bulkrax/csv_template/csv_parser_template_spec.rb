@@ -106,6 +106,26 @@ RSpec.describe Bulkrax::CsvParser do
       expect(result).to have_key(:totalItems)
     end
 
+    context "when a separate zip holds only the folder of one file set the CSV names" do
+      let(:csv_content) do
+        <<~CSV
+          source_identifier,title,model,file
+          work1,Test Work 1,GenericWork,fs1/a.jpg
+        CSV
+      end
+      let(:zip_file) do
+        zip = Tempfile.new(['test', '.zip'])
+        Zip::File.open(zip.path, create: true) { |zipfile| zipfile.get_output_stream('fs1/a.jpg') { |f| f.write('fake image data') } }
+        zip
+      end
+
+      it 'finds the file in that folder' do
+        result = described_class.validate_csv(csv_file: csv_file, zip_file: zip_file)
+
+        expect(result[:rowErrors].pluck(:category)).not_to include('missing_file_reference')
+      end
+    end
+
     context 'when a row names an existing record only by its id' do
       let(:csv_content) do
         <<~CSV

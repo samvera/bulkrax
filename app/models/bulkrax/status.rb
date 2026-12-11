@@ -3,11 +3,11 @@
 module Bulkrax
   class Status < ApplicationRecord
     if Rails.version < '7.1'
-      belongs_to :statusable, polymorphic: true, denormalize: { fields: %i[status_message error_class], if: :latest? }
+      belongs_to :statusable, polymorphic: true, denormalize: { fields: %i[status_message error_class], if: :copy_to_statusable? }
       belongs_to :runnable, polymorphic: true
       serialize :error_backtrace, Array
     else
-      belongs_to :statusable, polymorphic: true, denormalize: { fields: %i[status_message error_class], if: :latest? }, optional: true
+      belongs_to :statusable, polymorphic: true, denormalize: { fields: %i[status_message error_class], if: :copy_to_statusable? }, optional: true
       belongs_to :runnable, polymorphic: true, optional: true
       serialize :error_backtrace, coder: YAML, type: Array
     end
@@ -26,6 +26,14 @@ module Bulkrax
       latest_status_table = Arel::Table.new(latest_status_query).alias(:latest_status)
       status_table.join(latest_status_query.as(latest_status_table.name.to_s), Arel::Nodes::InnerJoin)
                   .on(status_table[:id].eq(latest_status_table[:latest_status_id]))
+    end
+
+    # The importer page reads only the newest run's statuses (Importer#current_status), so an importer's copied
+    # fields, which the importers list reads, follow the newest run too
+    def copy_to_statusable?
+      return latest? unless statusable_type == 'Bulkrax::Importer' && runnable_type == 'Bulkrax::ImporterRun'
+
+      runnable_id == ImporterRun.where(importer_id: statusable_id).maximum(:id)
     end
 
     def latest?

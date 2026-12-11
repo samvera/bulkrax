@@ -31,9 +31,9 @@ module Bulkrax
         expect(subject.import_fields).to match_array(expected)
       end
 
-      context 'when importing only updates' do
+      context 'when importing corrected entries' do
         before do
-          importer.only_updates = true
+          importer.corrected_entries = true
           importer.parser_fields['partial_import_file_path'] = 'spec/fixtures/csv/collections.csv'
         end
 
@@ -87,7 +87,7 @@ module Bulkrax
           corrected.write("source_identifier,id,title,model\nwork3,rec-3,Corrected,GenericWork\n")
           corrected.close
           importer.parser_fields.merge!('create_new_records' => '1', 'row_ids' => { 'rec-2' => 'work2' }, 'partial_import_file_path' => corrected.path)
-          importer.only_updates = true
+          importer.corrected_entries = true
           subject.record_row_ids
           expect(importer.reload.parser_fields['row_ids']).to eq('rec-2' => 'work2', 'rec-3' => 'work3')
         end
@@ -118,7 +118,7 @@ module Bulkrax
           corrected.write("source_identifier,id,title,model\nrec-2,rec-7,Now a source identifier,GenericWork\n")
           corrected.close
           importer.parser_fields.merge!('create_new_records' => '1', 'row_ids' => { 'rec-2' => 'work2', 'rec-5' => 'work5' }, 'partial_import_file_path' => corrected.path)
-          importer.only_updates = true
+          importer.corrected_entries = true
           subject.record_row_ids
           expect(importer.reload.parser_fields['row_ids']).to eq('rec-5' => 'work5', 'rec-7' => 'rec-2')
         end
@@ -1039,6 +1039,24 @@ module Bulkrax
       it 'still requires it on the rows it imports' do
         allow(subject).to receive(:records).and_return([{ source_identifier: 'w1', title: '', delete: 'true' }, { source_identifier: 'w2', title: '' }])
         expect(subject.valid_import?).to be false
+      end
+
+      it 'records a failure against its own run when a newer run has started' do
+        run = importer.current_run
+        importer.importer_runs.create!
+        allow(subject).to receive(:records).and_return([{ source_identifier: 'w2', title: '' }])
+
+        subject.valid_import?
+
+        expect(importer.statuses.map(&:runnable)).to eq([run])
+      end
+
+      it 'records a failure without starting a run when none was started' do
+        parser = described_class.new(Bulkrax::Importer.find(importer.id))
+        allow(parser).to receive(:records).and_raise(CSV::MalformedCSVError.new('Unclosed quoted field', 2))
+
+        expect { parser.valid_import? }.not_to change(Bulkrax::ImporterRun, :count)
+        expect(importer.statuses.last).to have_attributes(status_message: 'Failed', runnable: importer.importer_runs.last)
       end
     end
 

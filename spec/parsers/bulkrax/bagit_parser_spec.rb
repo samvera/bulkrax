@@ -25,6 +25,16 @@ module Bulkrax
             rdf_importer.parser_fields = nil
             expect(subject.valid_import?).to be false
           end
+
+          it 'records a failure against its own run when a newer run has started' do
+            run = rdf_importer.current_run(skip_counts: true)
+            rdf_importer.importer_runs.create!
+            allow(subject).to receive(:import_fields).and_raise(StandardError, 'unreadable bag')
+
+            subject.valid_import?
+
+            expect(rdf_importer.statuses.map(&:runnable)).to eq([run])
+          end
         end
 
         describe 'Bag or Bags with RDF Metadata' do

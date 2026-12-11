@@ -15,17 +15,11 @@
     <%= simple_form_for @importer, url: importer_upload_corrected_entries_file_path, method: :post, html: { multipart: true } do |f| %>
       <%= f.fields_for :parser_fields do |fi| %>
         <div class='parser_fields'>
-          <div class='fileupload-buttonbar hide-required-tag'>
+          <div class='hide-required-tag'>
             <%= fi.input 'file',
               as: :file,
-              label: "<span class='fa fa-plus'></span><span> #{t('helpers.action.importer.add_file')}</span>".html_safe,
-              label_html: {
-                class: 'btn btn-success'
-              },
-              input_html: {
-                style: 'display:none;',
-                accept: 'text/csv'
-              } %>
+              label: t('helpers.action.importer.add_file'),
+              input_html: { accept: 'text/csv' } %>
           </div>
         </div>
       <% end %>

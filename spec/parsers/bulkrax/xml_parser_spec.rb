@@ -4,6 +4,21 @@ require 'rails_helper'
 
 module Bulkrax
   RSpec.describe XmlParser do
+    describe '#valid_import?' do
+      subject(:xml_parser) { described_class.new(importer) }
+      let(:importer) { FactoryBot.create(:bulkrax_importer_xml) }
+
+      it 'records a failure against its own run when a newer run has started' do
+        run = importer.current_run(skip_counts: true)
+        importer.importer_runs.create!
+        allow(xml_parser).to receive(:metadata_paths).and_return([])
+
+        xml_parser.valid_import?
+
+        expect(importer.statuses.map(&:runnable)).to eq([run])
+      end
+    end
+
     describe '#create_works' do
       subject(:xml_parser) { described_class.new(importer) }
       let(:importer) { FactoryBot.create(:bulkrax_importer_xml) }
