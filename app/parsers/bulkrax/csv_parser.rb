@@ -358,13 +358,11 @@ module Bulkrax
         raise Bulkrax::UnsafeCloudSourceError, 'Filesystem ingest requires a local file URL' unless uri.scheme == 'file'
         cloud_files_path = File.dirname(URI::DEFAULT_PARSER.unescape(uri.path.to_s))
         new_import_file_path = File.join(cloud_files_path, "#{importer.id}_#{SecureRandom.uuid}_#{file_name}")
-        
+
         raise Bulkrax::UnsafePathError, 'Filesystem ingest root must be configured' if Bulkrax.config.filesystem_files_path.blank?
         new_import_file_path = Bulkrax::SafePath.confine!(
           Bulkrax.config.filesystem_files_path, new_import_file_path, allow_absolute: true, require_file: true
         )
-
-        puts "new_import_file_path: #{new_import_file_path}"
 
         FileUtils.mv(
             current_upload_file,
@@ -372,7 +370,7 @@ module Bulkrax
             force: true,
             verbose: true
           )
-        
+
         new_import_file_path
       else
         # current_upload_file

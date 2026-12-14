@@ -17,6 +17,7 @@ gem 'bootstrap-sass', '~> 3.4.1'
 gem 'coderay'
 gem 'concurrent-ruby', '1.3.4'
 gem 'factory_bot_rails'
+gem 'ssrf_filter', '~> 1.6'
 
 # Bulkrax supports Hyrax 2.3 through 5.2 only.
 gem 'hyrax', ENV['HYRAX_VERSION'] || '~> 5.0' unless ENV['BULKRAX_WITH_HYRAX'] == 'false'

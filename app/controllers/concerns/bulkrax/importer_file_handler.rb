@@ -177,11 +177,11 @@ module Bulkrax
 
       if uploads.present?
         uploads.each do |upload|
-          if Bulkrax.config.bypass_download_cloud_files?
-            @importer[:parser_fields]['import_file_path'] = @importer.parser.move_csv_to_ingest_directory(cloud_files, upload.file.file, @importer)
-          else
-            @importer[:parser_fields]['import_file_path'] = @importer.parser.write_import_file(upload.file.file)
-          end
+          @importer[:parser_fields]['import_file_path'] = if Bulkrax.config.bypass_download_cloud_files?
+                                                            @importer.parser.move_csv_to_ingest_directory(cloud_files, upload.file.file, @importer)
+                                                          else
+                                                            @importer.parser.write_import_file(upload.file.file)
+                                                          end
         end
       end
 
