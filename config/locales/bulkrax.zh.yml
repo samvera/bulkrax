@@ -123,7 +123,7 @@ zh:
         update_and_import_hint: 更新导入器表单中的值，并首次运行导入器。
         update_and_re_harvest_hint: 更新导入器表单中的值，并从源重新创建所有项目。
         update_and_replace_files_hint: 更新导入器表单中的值并更新元数据。彻底删除与此导入器关联的所有文件，并从头开始重新创建这些文件。
-        update_metadata_and_files_hint: 更新导入表单中的值，并更新所有作品的元数据和文件。创建文件的新版本并保留旧版本。
+        update_metadata_and_files_hint: 更新导入表单中的值，并更新所有作品的元数据和文件。与作品中某个文件同名的文件会替换该文件；如果存储支持版本，旧文件会作为一个版本保留。其他文件会被添加，CSV 中不再列出的文件将保留不变。
         update_metadata_hint: 更新导入表单中的值，并更新所有作品的元数据。请勿更新任何文件。
         update_only_hint: 仅更新导入表单中的值。请勿导入任何作品或收藏集的元数据或文件。
         update_only_no_update_hint: 仅更新导入表单中的值。请勿更新任何作品或合集的元数据或文件。

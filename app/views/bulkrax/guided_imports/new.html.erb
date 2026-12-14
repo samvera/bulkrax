@@ -225,7 +225,7 @@
                   placeholder="<%= t('bulkrax.importer.guided_import.step1.file_path_placeholder') %>"
                 >
                 <!-- Params require file_style attribute -->
-                <%= hidden_field_tag 'importer[parser_fields][file_style]', I18n.t('bulkrax.importer.xml.file_style.server_path') %>
+                <%= hidden_field_tag 'importer[parser_fields][file_style]', Bulkrax::Importer::FILE_STYLES[:server_path] %>
               </div>
             </div>
 

@@ -42,8 +42,7 @@
   <p><%= t('bulkrax.importer.bagit.server_path_hint') %></p>
 
 <%= fi.input :file_style,
-  collection: [t('bulkrax.importer.bagit.file_style.upload'), t('bulkrax.importer.bagit.file_style.server_path')] +
-              (defined?(::Hyrax) && Hyrax.config.browse_everything? ? [t('bulkrax.importer.bagit.file_style.cloud')] : []),
+  collection: file_style_options('bagit', :upload, :server_path, *(defined?(::Hyrax) && Hyrax.config.browse_everything? ? [:cloud] : [])),
   as: :radio_buttons, label: false %>
   <div id='file_upload'>
     <% if defined?(::Hyrax) %>

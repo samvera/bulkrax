@@ -123,7 +123,7 @@ pt-BR:
         update_and_import_hint: Atualize os valores no formulário do importador e execute o importador pela primeira vez.
         update_and_re_harvest_hint: Atualize os valores no formulário do importador e recrie todos os itens da origem.
         update_and_replace_files_hint: Atualize os valores no formulário do importador e atualize os metadados. Remove completamente todos os arquivos anexados a este importador e recria os arquivos do zero.
-        update_metadata_and_files_hint: Atualize os valores no formulário de importação e atualize os metadados e arquivos de todas as obras. Crie novas versões dos arquivos e mantenha as versões antigas.
+        update_metadata_and_files_hint: Atualize os valores no formulário de importação e atualize os metadados e arquivos de todas as obras. Um arquivo com o mesmo nome de um dos arquivos da obra o substitui; o arquivo anterior é mantido como versão se o armazenamento oferecer suporte a versões. Os demais arquivos são adicionados, e os arquivos que não estão mais no CSV são mantidos.
         update_metadata_hint: Atualize os valores no formulário de importação e atualize os metadados de todas as obras. Não atualize nenhum arquivo.
         update_only_hint: Atualize apenas os valores no formulário de importação. Não importe metadados ou arquivos de obras ou coleções.
         update_only_no_update_hint: Atualize apenas os valores no formulário de importação. Não atualize metadados ou arquivos de obras ou coleções.

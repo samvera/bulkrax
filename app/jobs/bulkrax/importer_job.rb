@@ -11,6 +11,7 @@ module Bulkrax
       # Set before #current_run, which reads the CSV to count the run's entries
       importer.only_updates = only_updates_since_last_import || false
       importer.corrected_entries = corrected_entries
+      stop_replacing_harvested_files(importer) if importer.only_updates
       importer.current_run
       unzip_imported_file(importer.parser)
       import(importer)
@@ -24,6 +25,15 @@ module Bulkrax
     end
 
     private
+
+    # "Update and Re-Harvest All Items" saves replace_files for the run it starts. The entry jobs read the saved
+    # setting, so it is cleared here, when a later harvest of updated items (a scheduled one) begins.
+    def stop_replacing_harvested_files(importer)
+      return unless importer.parser_klass.include?('Oai') && importer.replace_files
+
+      importer.parser_fields['replace_files'] = false
+      importer.save!
+    end
 
     def import(importer)
       return unless importer.valid_import?

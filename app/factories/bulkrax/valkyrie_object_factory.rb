@@ -4,45 +4,57 @@ module Bulkrax
   # rubocop:disable Metrics/ClassLength
   class ValkyrieObjectFactory < ObjectFactoryInterface
     class FileFactoryInnerWorkings < Bulkrax::FileFactory::InnerWorkings
-      # A Valkyrie file set has no import_url to compare; when its row is updated, the checksum
-      # decides whether its file changed (see ValkyrieObjectFactory#replace_original_file).
+      # A Valkyrie file set has no import_url to compare, so the checksum decides whether a
+      # remote file changed (see ValkyrieObjectFactory#replace_original_file).
       def new_remote_files
-        return super unless object.is_a?(Bulkrax.file_model_class)
+        return super unless object.is_a?(Bulkrax.file_model_class) || replacing_files?
+        return @new_remote_files if @new_remote_files
 
-        @new_remote_files ||= parsed_remote_files.select { |file| file[:url]&.match(URI::ABS_URI) }
+        remote_files = parsed_remote_files.select { |file| file[:url]&.match(URI::ABS_URI) }
+        remote_files = remote_files.reject { |file| replaced?(file[:file_name], url: file[:url]) } if replacing_files?
+        @new_remote_files = remote_files
       end
 
-      def remove_file_set(file_set:)
-        file_metadata = Hyrax.custom_queries.find_files(file_set: file_set).first
-        raise "No file metadata records found for #{file_set.class} ID=#{file_set.id}" unless file_metadata
+      def import_files
+        return super unless replacing_files?
 
-        Hyrax::VersioningService.create(file_metadata, user, File.new(Bulkrax.removed_image_path))
-
-        ::ValkyrieCreateDerivativesJob.set(wait: 1.minute).perform_later(file_set.id, file_metadata.id)
+        replaced, uploaded = file_paths.partition { |path| replaced?(File.basename(path), path: path) }
+        replaced_paths.concat(replaced)
+        uploaded.map { |path| import_file(path) }.compact
       end
 
-      ##
-      # Replace an existing :file_set's file with the :uploaded file.
-      #
-      # @param file_set [Hyrax::FileSet, Object]
-      # @param uploaded [Hyrax::UploadedFile]
-      #
-      # @return [NilClass]
-      def update_file_set(file_set:, uploaded:)
-        file_metadata = Hyrax.custom_queries.find_files(file_set: file_set).first
-        raise "No file metadata records found for #{file_set.class} ID=#{file_set.id}" unless file_metadata
+      def replaced_paths
+        @replaced_paths ||= []
+      end
 
-        uploaded_file = uploaded.file
+      # Applied by ValkyrieObjectFactory#update_work once the work's update succeeds
+      def file_replacements
+        @file_replacements ||= []
+      end
 
-        # TODO: Is this accurate?  We'll need to interrogate the file_metadata
-        # object.  Should it be `file_metadata.checksum.first.to_s` Or something
-        # else?
-        return nil if file_metadata.checksum.first == Digest::SHA1.file(uploaded_file.path).to_s
+      private
 
-        Hyrax::VersioningService.create(file_metadata, user, uploaded_file)
+      def replacing_files?
+        object.present? && !object.is_a?(Bulkrax.file_model_class) && object_factory.update_files?
+      end
 
-        ::ValkyrieCreateDerivativesJob.set(wait: 1.minute).perform_later(file_set.id, file_metadata.id)
-        nil
+      # Each of the work's file sets is replaced at most once, in the order the row lists its files.
+      # A file set whose original file is not ingested yet has no name, so a same-named file is added.
+      def replaced?(name, path: nil, url: nil)
+        file_set = name.present? && file_sets_by_name[stored_name(name)]&.shift
+        return false unless file_set
+
+        file_replacements << { file_set: file_set, file_name: stored_name(name), path: path, url: url }
+        true
+      end
+
+      def file_sets_by_name
+        @file_sets_by_name ||= ordered_file_sets.group_by { |file_set| stored_name(object_factory.class.filename_for(fileset: file_set)) }
+      end
+
+      # An upload's file set takes the name CarrierWave stores it under, with spaces and punctuation replaced
+      def stored_name(name)
+        CarrierWave::SanitizedFile.new(tempfile: nil, filename: name).filename if name.present?
       end
     end
 
@@ -344,7 +356,11 @@ module Bulkrax
     # @return [FileMetadata] the original file
     def self.original_file(fileset:)
       return fileset if fileset.is_a?(Hyrax::FileMetadata)
-      fileset.try(:original_file)
+      return fileset.try(:original_file) if fileset.respond_to?(:original_file) || !fileset.is_a?(Hyrax::FileSet)
+      # Hyrax 4's file set has no #original_file
+      Hyrax.custom_queries.find_original_file(file_set: fileset)
+    rescue Valkyrie::Persistence::ObjectNotFoundError
+      nil
     end
 
     ##
@@ -620,7 +636,14 @@ module Bulkrax
       thumbnail_url = HashWithIndifferentAccess.new(self.attributes)['thumbnail_url']
       all_remote_files = merge_thumbnails(remote_files: attrs["remote_files"], thumbnail_url: thumbnail_url)
       # combine local & remote files [Array < Hash &/or String]
-      all_local_files = self.attributes['file'] || []
+      # Uploads are paired with these by position, and a file that replaced a file set's file has no upload.
+      # FileFactory#upload_ids set attributes[:file] to the same paths replaced_paths holds.
+      all_local_files = Array(self.attributes['file']).dup
+      file_set_factory_inner_workings.replaced_paths.each do |path|
+        index = all_local_files.index(path)
+        raise StandardError, "#{path} was replaced but isn't among the row's files" unless index
+        all_local_files.delete_at(index)
+      end
       all_files = all_local_files + all_remote_files
 
       # collect all uploaded files [Array < Hyrax::UploadedFile]
@@ -765,7 +788,9 @@ module Bulkrax
 
     def update_work(attrs)
       attrs = HashWithIndifferentAccess.new(attrs)
-      perform_transaction_for(object: object, attrs: attrs) do
+      # Every download first and every replacement last, so a failed download or update leaves the files as they were
+      replacements = file_set_factory_inner_workings.file_replacements.map { |file| file.merge(path: file[:path] || download_file(file[:url])) }
+      work = perform_transaction_for(object: object, attrs: attrs) do
         uploaded_files, file_set_params = prep_fileset_content(attrs)
         transactions["change_set.update_work"]
           .with_step_args(
@@ -773,6 +798,9 @@ module Bulkrax
             'work_resource.save_acl' => { permissions_params: [attrs.try('visibility') || 'open'].compact }
           )
       end
+      # A failure partway leaves the earlier files replaced; a rerun skips those as unchanged and finishes the rest
+      replacements.each { |file| replace_original_file(file[:file_set], file[:path], file[:file_name]) }
+      work
     end
 
     def update_collection(attrs)
@@ -859,7 +887,7 @@ module Bulkrax
     # set's original is whichever one is found first.
     # @return [Hyrax::FileSet]
     def replace_original_file(file_set, path, file_name)
-      previous = file_set.original_file
+      previous = self.class.original_file(fileset: file_set)
       return file_set if previous && unchanged_file?(previous, path)
 
       stale = Hyrax.custom_queries.find_files(file_set: file_set).select { |file| derivative?(file) }
@@ -880,7 +908,9 @@ module Bulkrax
     # The uses Hyrax saves generated derivatives under: thumbnails, extracted text, and audio/video service files
     def derivative?(file_metadata)
       uses = ::Valkyrie::Vocab::PCDMUse
-      (Array(file_metadata.pcdm_use) & [uses.ThumbnailImage, uses.ExtractedText, uses.ServiceFile]).any?
+      # Hyrax 4 names a file's use type
+      file_uses = file_metadata.respond_to?(:pcdm_use) ? file_metadata.pcdm_use : file_metadata.type
+      (Array(file_uses) & [uses.ThumbnailImage, uses.ExtractedText, uses.ServiceFile]).any?
     end
 
     def original_files(file_set)
@@ -895,8 +925,16 @@ module Bulkrax
       Hyrax.persister.save(resource: file_set).tap do |saved|
         Hyrax.index_adapter.save(resource: saved)
         kept = Hyrax.custom_queries.find_files(file_set: saved).map { |file| file.file_identifier.to_s }
-        files.each { |file| kept.include?(file.file_identifier.to_s) ? delete_file_record(file) : transactions['file_metadata.destroy'].call(file).value! }
+        files.each { |file| kept.include?(file.file_identifier.to_s) ? delete_file_record(file) : destroy_file(file) }
       end
+    end
+
+    def destroy_file(file)
+      return transactions['file_metadata.destroy'].call(file).value! if transactions.key?('file_metadata.destroy')
+
+      # Hyrax 4 has no transaction for this, so the steps Hyrax 5's runs
+      delete_file_record(file)
+      Valkyrie::StorageAdapter.delete(id: file.file_identifier) if file.file_identifier.present?
     end
 
     # Disk storage keys a file by its name, so a same-named upload overwrote the old bytes in place

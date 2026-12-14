@@ -123,7 +123,7 @@ es:
         update_and_import_hint: Actualice los valores en el formulario del importador y ejecute el importador por primera vez.
         update_and_re_harvest_hint: Actualice los valores en el formulario del importador y vuelva a crear todos los elementos de la fuente.
         update_and_replace_files_hint: Actualiza los valores en el formulario del importador y actualiza los metadatos. Elimina por completo todos los archivos adjuntos a las obras de este importador y los recrea desde cero.
-        update_metadata_and_files_hint: Actualiza los valores en el formulario de importación y actualiza los metadatos y archivos de todas las obras. Crea nuevas versiones de los archivos y conserva las anteriores.
+        update_metadata_and_files_hint: Actualiza los valores en el formulario de importación y actualiza los metadatos y archivos de todas las obras. Un archivo con el mismo nombre que uno de los archivos de la obra lo reemplaza, y el archivo anterior se conserva como versión si el almacenamiento admite versiones. Los demás archivos se añaden, y los archivos que ya no aparecen en el CSV se mantienen.
         update_metadata_hint: Actualice los valores en el formulario de importación y los metadatos de todas las obras. No actualice ningún archivo.
         update_only_hint: Actualice únicamente los valores en el formulario de importación. No importe metadatos ni archivos de ninguna obra o colección.
         update_only_no_update_hint: Actualice únicamente los valores en el formulario de importación. No actualice los metadatos ni los archivos de ninguna obra o colección.

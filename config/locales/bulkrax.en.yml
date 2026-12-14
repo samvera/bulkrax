@@ -125,7 +125,7 @@ en:
         update_and_import_hint: Update the values in the importer form and run the importer for the first time.
         update_and_re_harvest_hint: Update the values in the importer form and recreate all items from the source.
         update_and_replace_files_hint: Update the values in the importer form and update the metadata. Completely removes all files attached to works for this importer and recreates the files from scratch.
-        update_metadata_and_files_hint: Update the values in the importer form and update the metadata and files for all works. Creates new versions of the files and retains the old versions.
+        update_metadata_and_files_hint: Update the values in the importer form and update the metadata and files for all works. A file named like one of the work's files replaces it, keeping the old file as a version where storage keeps versions; other files are added, and files the CSV no longer lists are left in place.
         update_metadata_hint: Update the values in the importer form and update the metadata for all works. Do not update any files.
         update_only_hint: Only update the values in the importer form. Do not import metadata or files for any works or collections.
         update_only_no_update_hint: Only update the values in the importer form. Do not update metadata or files for any works or collections.

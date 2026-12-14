@@ -123,7 +123,7 @@ de:
         update_and_import_hint: Aktualisieren Sie die Werte im Importformular und führen Sie den Import zum ersten Mal aus.
         update_and_re_harvest_hint: Aktualisieren Sie die Werte im Importformular und erstellen Sie alle Elemente aus der Quelle neu.
         update_and_replace_files_hint: Aktualisieren Sie die Werte im Importformular und die Metadaten. Dadurch werden alle mit diesem Importer verknüpften Dateien vollständig entfernt und neu erstellt.
-        update_metadata_and_files_hint: Aktualisieren Sie die Werte im Importformular und die Metadaten sowie die Dateien aller Werke. Es werden neue Dateiversionen erstellt, die alten Versionen bleiben erhalten.
+        update_metadata_and_files_hint: Aktualisieren Sie die Werte im Importformular und die Metadaten sowie die Dateien aller Werke. Eine Datei mit demselben Namen wie eine Datei des Werks ersetzt diese; die alte Datei bleibt als Version erhalten, wenn der Speicher Versionen unterstützt. Andere Dateien werden hinzugefügt, und Dateien, die nicht mehr in der CSV stehen, bleiben unverändert.
         update_metadata_hint: Aktualisieren Sie die Werte im Importformular und die Metadaten aller Werke. Aktualisieren Sie keine Dateien.
         update_only_hint: Aktualisieren Sie ausschließlich die Werte im Importformular. Importieren Sie keine Metadaten oder Dateien für Werke oder Sammlungen.
         update_only_no_update_hint: Aktualisieren Sie ausschließlich die Werte im Importformular. Metadaten oder Dateien von Werken oder Sammlungen dürfen nicht aktualisiert werden.

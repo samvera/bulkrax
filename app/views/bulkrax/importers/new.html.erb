@@ -14,10 +14,10 @@
         <div class="panel-footer card-footer bulkrax-card-footer">
           <div class='pull-right'>
             <% if ENV['SHOW_CREATE_AND_VALIDATE'] == 'true' %>
-              <%= submit_tag t('helpers.action.importer.create_and_validate'), class: 'btn btn-default me-2' %>
+              <%= bulkrax_commit_button 'Create and Validate', t('helpers.action.importer.create_and_validate'), class: 'btn btn-default me-2' %>
             <% end %>
-            <%= submit_tag t('helpers.action.importer.create_and_import'), class: 'btn btn-primary me-2' %>
-            <%= submit_tag t('helpers.action.importer.create'), class: 'btn btn-default' %>
+            <%= bulkrax_commit_button 'Create and Import', t('helpers.action.importer.create_and_import'), class: 'btn btn-primary me-2' %>
+            <%= bulkrax_commit_button 'Create', t('helpers.action.importer.create'), class: 'btn btn-default' %>
             <% cancel_path = form.object.persisted? ? importer_path(form.object) : importers_path %>
             <%= link_to t('bulkrax.cancel'), cancel_path, class: 'btn btn-default' %>
           </div>

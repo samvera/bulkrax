@@ -475,6 +475,16 @@ module Bulkrax
           expect(response).to redirect_to(importers_path)
         end
 
+        ['Update and Replace Files', 'Update and Re-Harvest All Items'].each do |commit|
+          it "replaces files when run with #{commit}" do
+            allow(Bulkrax::ImporterJob).to receive(:perform_now)
+            importer = Importer.create! valid_attributes
+            put :update, params: { id: importer.to_param, importer: new_attributes, commit: commit }, session: valid_session
+
+            expect(importer.reload.parser_fields).to include('replace_files' => true, 'update_files' => false)
+          end
+        end
+
         context "when the importer's ids only link its rows" do
           let(:importer) { Importer.create! valid_attributes.merge(parser_fields: { 'create_new_records' => '1', 'row_ids' => { 'old-1' => 'work1' } }) }
 

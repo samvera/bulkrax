@@ -7,40 +7,43 @@
 
         <% if @importer.importer_runs.blank? %>
           <p><%= t('bulkrax.importer.edit_form.update_only_hint') %></p>
-          <%= form.button :submit, value: t('helpers.action.importer.update'), class: 'btn btn-primary' %>
+          <%= bulkrax_commit_button 'Update Importer', t('helpers.action.importer.update'), class: 'btn btn-primary' %>
           <hr />
           <p><%= t('bulkrax.importer.edit_form.update_and_import_hint') %></p>
-          <%= form.button :submit, value: t('helpers.action.importer.update_and_import'), class: 'btn btn-primary' %>
+          <%= bulkrax_commit_button 'Update and Import', t('helpers.action.importer.update_and_import'), class: 'btn btn-primary' %>
         <% elsif @importer.parser_klass.include?('Oai') %>
           <p><%= t('bulkrax.importer.edit_form.update_only_no_update_hint') %></p>
-            <%= form.button :submit, value: t('helpers.action.importer.update'), class: 'btn btn-primary' %>
+            <%= bulkrax_commit_button 'Update Importer', t('helpers.action.importer.update'), class: 'btn btn-primary' %>
           <hr />
           <p><%= t('bulkrax.importer.edit_form.update_and_harvest_hint') %></p>
-            <%= form.button :submit, value: t('helpers.action.importer.update_and_harvest_updated'), class: 'btn btn-primary' %>
+            <%= bulkrax_commit_button 'Update and Harvest Updated Items', t('helpers.action.importer.update_and_harvest_updated'), class: 'btn btn-primary' %>
           <hr />
           <p><%= t('bulkrax.importer.edit_form.update_and_re_harvest_hint') %></p>
-            <%= form.button :submit, value: t('helpers.action.importer.update_and_re_harvest'), class: 'btn btn-primary' %>
+            <%= bulkrax_commit_button 'Update and Re-Harvest All Items',
+                                      t('helpers.action.importer.update_and_re_harvest'),
+                                      class: 'btn btn-primary',
+                                      data: { confirm: t('helpers.action.importer.update_and_replace_files_confirm') } %>
         <% else %>
           <p><%= t('bulkrax.importer.edit_form.update_only_no_update_hint') %></p>
-            <%= form.button :submit, value: t('helpers.action.importer.update'), class: 'btn btn-primary' %>
+            <%= bulkrax_commit_button 'Update Importer', t('helpers.action.importer.update'), class: 'btn btn-primary' %>
           <hr />
           <p><%= t('bulkrax.importer.edit_form.update_metadata_hint') %></p>
-            <%= form.button :submit, value: t('helpers.action.importer.update_metadata'), class: 'btn btn-primary' %>
+            <%= bulkrax_commit_button 'Update Metadata', t('helpers.action.importer.update_metadata'), class: 'btn btn-primary' %>
           <hr />
           <p><%= t('bulkrax.importer.edit_form.update_metadata_and_files_hint') %></p>
-            <%= form.button :submit, value: t('helpers.action.importer.update_metadata_and_files'), class: 'btn btn-primary' %>
+            <%= bulkrax_commit_button 'Update Metadata and Files', t('helpers.action.importer.update_metadata_and_files'), class: 'btn btn-primary' %>
           <hr />
           <p><%= t('bulkrax.importer.edit_form.update_and_replace_files_hint') %></p>
-          <%= form.button :submit,
-                          value: t('helpers.action.importer.update_and_replace_files'),
-                          class: 'btn btn-primary',
-                  data: {confirm: t('helpers.action.importer.update_and_replace_files_confirm')} %>
+          <%= bulkrax_commit_button 'Update and Replace Files',
+                                    t('helpers.action.importer.update_and_replace_files'),
+                                    class: 'btn btn-primary',
+                                    data: { confirm: t('helpers.action.importer.update_and_replace_files_confirm') } %>
           <hr />
           <p><%= t('bulkrax.importer.edit_form.remove_and_rerun_hint') %></p>
-          <%= form.button :submit,
-                  value: t('helpers.action.importer.remove_and_rerun'),
-                  class: 'btn btn-primary',
-                  data: {confirm: t('helpers.action.importer.remove_and_rerun_confirm')} %>
+          <%= bulkrax_commit_button 'Remove and Rerun',
+                                    t('helpers.action.importer.remove_and_rerun'),
+                                    class: 'btn btn-primary',
+                                    data: { confirm: t('helpers.action.importer.remove_and_rerun_confirm') } %>
 
         <% end %>
         <hr />
