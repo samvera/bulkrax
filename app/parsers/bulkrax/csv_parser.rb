@@ -655,7 +655,7 @@ module Bulkrax
     def files_dir
       @files_dir ||= begin
         has_attachments_zip = parser_fields['attachments_zip_path'].present? && zip_file?(parser_fields['attachments_zip_path'])
-        base = zip? || has_attachments_zip ? importer_unzip_path : File.dirname(import_file_path)
+        base = zip? || has_attachments_zip ? unzipped_path : File.dirname(import_file_path)
         if Bulkrax.config.bypass_download_cloud_files? && !zip? && !has_attachments_zip
           base
         else
