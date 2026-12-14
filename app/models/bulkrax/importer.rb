@@ -26,6 +26,15 @@ module Bulkrax
     after_save :set_last_imported_at_from_importer_run
     after_save :set_next_import_at_from_importer_run
 
+    # Saved as parser_fields['file_style'] in English whatever the interface language, because
+    # importers.js binds to the radio ids simple_form derives from these values
+    FILE_STYLES = {
+      upload: 'Upload a File',
+      server_path: 'Specify a Path on the Server',
+      cloud: 'Add Cloud File',
+      existing_entries: 'Existing Entries'
+    }.freeze
+
     attr_accessor :only_updates, :corrected_entries, :file_style, :file
     attr_writer :current_run
 
@@ -236,7 +245,7 @@ module Bulkrax
     end
 
     def existing_entries?
-      parser.parser_fields['file_style']&.match(/Existing Entries/)
+      parser.parser_fields['file_style']&.include?(FILE_STYLES[:existing_entries])
     end
 
     def import_works
