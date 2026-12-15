@@ -42,6 +42,11 @@ module Bulkrax
       r = Faraday.head(uri.to_s)
       return CGI.parse(r.headers['content-disposition'])["filename"][0].delete("\"")
     rescue
+      uri_filename(uri)
+    end
+
+    # The name the end of the URL gives, without requesting it
+    def self.uri_filename(uri)
       filename = File.basename(uri.to_s)
       filename.delete!('/')
       filename.presence || SecureRandom.uuid

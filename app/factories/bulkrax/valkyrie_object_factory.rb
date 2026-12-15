@@ -23,6 +23,11 @@ module Bulkrax
         uploaded.map { |path| import_file(path) }.compact
       end
 
+      # A row's thumbnail_url is imported as one more of its remote files
+      def parsed_remote_files
+        @parsed_remote_files_and_thumbnail ||= super + [parsed_thumbnail_url].compact
+      end
+
       def replaced_paths
         @replaced_paths ||= []
       end
@@ -36,6 +41,15 @@ module Bulkrax
 
       def replacing_files?
         object.present? && !object.is_a?(Bulkrax.file_model_class) && object_factory.update_files?
+      end
+
+      def parsed_thumbnail_url
+        value = attributes[:thumbnail_url]
+        return HashWithIndifferentAccess.new(value) if value.is_a?(Hash)
+        return unless value.is_a?(String) && value.present?
+
+        # A signed or versioned URL keeps one name, so it still matches its file set
+        HashWithIndifferentAccess.new(url: value, file_name: Bulkrax::Importer.uri_filename(value.split(/[?#]/, 2).first))
       end
 
       # Each of the work's file sets is replaced at most once, in the order the row lists its files.
@@ -632,9 +646,8 @@ module Bulkrax
     # TODO: Determine why attrs is different from attributes?
     # TODO: Disabled s3 until we get additional details
     def prep_fileset_content(attrs)
-      # combine remote_files + thumbnail_url [Array < { url:, file_name:, * }]
-      thumbnail_url = HashWithIndifferentAccess.new(self.attributes)['thumbnail_url']
-      all_remote_files = merge_thumbnails(remote_files: attrs["remote_files"], thumbnail_url: thumbnail_url)
+      # remote_files, the row's thumbnail_url among them [Array < { url:, file_name:, * }]
+      all_remote_files = attrs["remote_files"] || []
       # combine local & remote files [Array < Hash &/or String]
       # Uploads are paired with these by position, and a file that replaced a file set's file has no upload.
       # FileFactory#upload_ids set attributes[:file] to the same paths replaced_paths holds.
@@ -656,13 +669,6 @@ module Bulkrax
       file_set_params = file_set_params_for(uploads: uploaded_files, files: all_files)
       # return data for filesets
       [uploaded_files, file_set_params]
-    end
-
-    # supports using thumbnail_url to import a thumbnail separately from other remote_files
-    # in the format thumbnail_url: { url:, file_name: }
-    def merge_thumbnails(remote_files:, thumbnail_url:)
-      r = remote_files || []
-      thumbnail_url.present? ? r + [thumbnail_url] : r
     end
 
     # formats file info and facilitates additional custom file_set attributes
@@ -867,7 +873,7 @@ module Bulkrax
 
     def upload_for_missing_file(file_set, attrs)
       remote_files = file_set_factory_inner_workings.parsed_remote_files
-      return if file_set.original_file_id.present? || [attributes['file'], remote_files, attributes['thumbnail_url']].all?(&:blank?)
+      return if file_set.original_file_id.present? || [attributes['file'], remote_files].all?(&:blank?)
 
       # A run that updates files has already uploaded the row's file
       local_uploads = attrs[:uploaded_files].presence || (attributes['file'].present? ? file_set_factory_inner_workings.upload_ids : [])
