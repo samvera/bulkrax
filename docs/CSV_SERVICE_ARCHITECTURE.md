@@ -229,7 +229,7 @@ Context keys available to validators:
 | `:mapping_manager` | `CsvTemplate::MappingManager` | Field mapping resolver |
 | `:zip_plan` | `ZipPlacementPlanner::Plan`, nil | Paths that will exist under `files/` after extraction; nil when no ZIP was uploaded |
 | `:find_existing_record` | Lambda, nil | Called with a `record`; returns nil when the import would create a record, else `{ field:, value:, record_id: }` naming the column that matched (`field` is nil for the source identifier) and the record's repository id, plus `missing: true` for an id that names no record, or `existing_model:` and `model:` for a record of another model; or `{ lookup_failed: true }` when the repository could not be searched, which says nothing about the record. Uses the importer's own lookup, `ObjectFactoryInterface.find_for_import` |
-| `:deleted_ids` | Set | Source identifiers and ids of the rows this import deletes, and the repository id of each record a delete row matched. Import writes no relationship to them, so a reference to one is an error |
+| `:deleted_ids` | Set | Source identifiers and ids of the rows this import deletes, and the repository id of each record a delete row matched. With data from an external source, an id that is also a row's source identifier is left out, since that value names the row. Import writes no relationship to them, so a reference to one is an error |
 
 ### Error Hash Structure
 

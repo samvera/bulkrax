@@ -355,12 +355,11 @@ module Bulkrax
       # The source identifiers and ids of the rows this import deletes, as
       # CsvParser#record_deleted_identifiers records them for import, plus the
       # repository id of each record a delete row matched.
-      def deleted_identifiers(csv_data, mappings, find_existing_record = nil)
-        csv_data.select { |row| row[:deleting] }
-                .flat_map do |row|
-                  [row[:source_identifier], Bulkrax::FieldResolver.row_value(row[:raw_row], mappings, 'id')&.last,
-                   find_existing_record&.call(row)&.dig(:record_id)]
-                end.compact.to_set
+      def deleted_identifiers(csv_data, mappings, find_existing_record = nil, create_new_records: false)
+        deleting = csv_data.select { |row| row[:deleting] }
+        ids = deleting.flat_map { |row| [Bulkrax::FieldResolver.row_value(row[:raw_row], mappings, 'id')&.last, find_existing_record&.call(row)&.dig(:record_id)] }
+        ids -= csv_data.map { |row| row[:source_identifier] } if create_new_records
+        (deleting.map { |row| row[:source_identifier] } + ids).compact.to_set
       end
 
       def source_identifier_search_fields
@@ -418,7 +417,7 @@ module Bulkrax
         Bulkrax::CsvParser.row_ids_from(csv_data.map { |row| [Bulkrax::FieldResolver.row_value(row[:raw_row], mappings, 'id')&.last, row[:source_identifier]] })
       end
 
-      def relationship_context(csv_data, mappings, find_existing_record = nil, row_ids = {})
+      def relationship_context(csv_data, mappings, deleted_ids = Set.new, row_ids = {})
         parent_columns, children_columns = relationship_columns(mappings)
         {
           row_ids: row_ids,
@@ -429,7 +428,7 @@ module Bulkrax
           parent_columns: parent_columns,
           children_columns: children_columns,
           relationship_graph: build_relationship_graph(csv_data, mappings, row_ids),
-          deleted_ids: deleted_identifiers(csv_data, mappings, find_existing_record)
+          deleted_ids: deleted_ids
         }
       end
 

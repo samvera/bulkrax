@@ -39,15 +39,22 @@ module Bulkrax
       return if types.empty?
 
       deleted = queued_records(types).select { |record| record_deleted?(record) }
-      mapping = deleted.empty? ? {} : importerexporter.mapping || {}
-      identifiers = deleted.flat_map { |record| [record[source_identifier], Bulkrax::FieldResolver.row_value(record.to_h.transform_keys(&:to_s), mapping, 'id')&.last] }
-                           .map { |value| value.to_s.strip }.reject(&:empty?)
+      identifiers = deleted.map { |record| record[source_identifier].to_s.strip }.reject(&:empty?) + deleted_row_ids(deleted)
       fields = importerexporter.parser_fields
       # Each record type may be submitted separately; keep the run's earlier ones.
       earlier = fields['deleted_identifiers_run_id'] == current_run.id ? Array(fields['deleted_identifiers']) : []
       fields['deleted_identifiers'] = (earlier + identifiers).uniq
       fields['deleted_identifiers_run_id'] = current_run.id
       importerexporter.save
+    end
+
+    # With data from an external source, an id that is also a source identifier names that row, not the deleted one
+    def deleted_row_ids(deleted)
+      return [] if deleted.empty?
+
+      mapping = importerexporter.mapping || {}
+      ids = deleted.map { |record| Bulkrax::FieldResolver.row_value(record.to_h.transform_keys(&:to_s), mapping, 'id')&.last }.map { |id| id.to_s.strip }.reject(&:empty?)
+      create_new_records? && ids.any? ? ids - claimed_identifiers(ids) : ids
     end
 
     # A relationship that names another row by its id finds that row's entry through these
@@ -94,8 +101,11 @@ module Bulkrax
     # and an id this file's rows share names none, even when an earlier file saved it
     def taken_identifiers(row_ids)
       shared = row_id_pairs.map(&:first).tally.select { |_id, count| count > 1 }.keys
-      records.map { |record| record[source_identifier] } + shared +
-        importerexporter.entries.where(identifier: (importerexporter.parser_fields['row_ids'] || {}).keys + row_ids.keys).pluck(:identifier)
+      claimed_identifiers((importerexporter.parser_fields['row_ids'] || {}).keys + row_ids.keys) + shared
+    end
+
+    def claimed_identifiers(ids)
+      records.map { |record| record[source_identifier] } + importerexporter.entries.where(identifier: ids).pluck(:identifier)
     end
 
     def row_ids_by_id

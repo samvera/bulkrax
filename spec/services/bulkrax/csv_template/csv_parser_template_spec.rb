@@ -299,6 +299,58 @@ RSpec.describe Bulkrax::CsvParser do
             parents = result[:works].to_h { |item| [item[:id], item[:parentIds]] }
             expect(parents['child']).to eq(['old-b'])
           end
+
+          context 'when the row with that id is deleted' do
+            let(:csv_content) do
+              <<~CSV
+                source_identifier,id,title,model,delete,parents
+                old-b,old-a,A,GenericWork,,
+                work-b,old-b,B,GenericWork,true,
+                child,old-c,C,GenericWork,,old-b
+              CSV
+            end
+
+            it 'still reads the reference as the kept row' do
+              expect(result[:rowErrors]).not_to include(a_hash_including(category: 'deleted_record_reference'))
+              expect(result[:works].to_h { |item| [item[:id], item[:parentIds]] }['child']).to eq(['old-b'])
+            end
+
+            it 'reports the reference when the ids name records in this repository' do
+              expect(described_class.validate_csv(csv_file: csv_file)[:rowErrors])
+                .to include(a_hash_including(row: 4, category: 'deleted_record_reference', value: 'old-b'))
+            end
+          end
+
+          context "when the record a deleted row matches has that source identifier as its repository id" do
+            let(:csv_content) do
+              <<~CSV
+                source_identifier,id,title,model,delete,parents
+                old-b,old-a,A,GenericWork,,
+                work-b,,B,GenericWork,true,
+                child,old-c,C,GenericWork,,old-b
+              CSV
+            end
+
+            it 'still reads the reference as the kept row' do
+              allow(Bulkrax::ValkyrieObjectFactory).to receive(:find_for_import)
+                .with(hash_including(source_identifier: 'work-b')).and_return(double(id: 'old-b'))
+              expect(result[:rowErrors]).not_to include(a_hash_including(category: 'deleted_record_reference'))
+            end
+          end
+        end
+
+        context 'when a row names a deleted row by its id' do
+          let(:csv_content) do
+            <<~CSV
+              source_identifier,id,title,model,delete,parents
+              work-b,old-b,B,GenericWork,true,
+              child,old-c,C,GenericWork,,old-b
+            CSV
+          end
+
+          it 'reports the relationship' do
+            expect(result[:rowErrors]).to include(a_hash_including(row: 3, category: 'deleted_record_reference'))
+          end
         end
 
         it 'places each row under the row its relationship names' do

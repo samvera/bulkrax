@@ -500,6 +500,45 @@ module Bulkrax
           subject.create_objects(%w[work])
           expect(Importer.find(importer.id).parser_fields['deleted_identifiers']).to eq(['work_2'])
         end
+
+        context "when the delete row's id is another row's source identifier" do
+          before do
+            allow(subject).to receive(:works).and_return([{ source_identifier: 'old-b', id: 'old-a' },
+                                                          { source_identifier: 'work-b', id: 'old-b', delete: 'true' }])
+            allow(subject).to receive(:records).and_return(subject.works)
+            allow(ImportWorkJob).to receive(:perform_later)
+          end
+
+          it 'leaves the id out with data from an external source, since the source identifier names its own row' do
+            importer.parser_fields['create_new_records'] = '1'
+            subject.create_objects(%w[work])
+            expect(Importer.find(importer.id).parser_fields['deleted_identifiers']).to eq(['work-b'])
+          end
+
+          it "keeps the id when it names a record in this repository" do
+            subject.create_objects(%w[work])
+            expect(Importer.find(importer.id).parser_fields['deleted_identifiers']).to contain_exactly('work-b', 'old-b')
+          end
+        end
+
+        context 'with data from an external source' do
+          before do
+            importer.parser_fields['create_new_records'] = '1'
+            allow(subject).to receive(:records).and_return(subject.works)
+            allow(ImportWorkJob).to receive(:perform_later)
+          end
+
+          it 'keeps an id that no source identifier claims' do
+            subject.create_objects(%w[work])
+            expect(Importer.find(importer.id).parser_fields['deleted_identifiers']).to contain_exactly('work_2', 'rec-2')
+          end
+
+          it "leaves out an id that an earlier run's entry has as its identifier" do
+            FactoryBot.create(:bulkrax_csv_entry, importerexporter: importer, identifier: 'rec-2')
+            subject.create_objects(%w[work])
+            expect(Importer.find(importer.id).parser_fields['deleted_identifiers']).to eq(['work_2'])
+          end
+        end
       end
 
       context 'when a row has no source identifier' do
