@@ -1140,6 +1140,67 @@ module Bulkrax
         expect(file_set_params).to contain_exactly(hash_including(filename: 'c.png', 'import_url' => remote_file['url']))
       end
 
+      context 'with a thumbnail url' do
+        let(:thumbnail_url) { 'https://example.com/thumbs/b.png' }
+
+        it 'adds no thumbnail in a run that updates only metadata' do
+          factory = build_factory(update_files: false, 'thumbnail_url' => { 'url' => thumbnail_url, 'file_name' => 'b.png' })
+          allow(factory).to receive(:download_file)
+
+          expect { factory.send(:update) }.not_to change(Hyrax::UploadedFile, :count)
+          expect(factory).not_to have_received(:download_file)
+        end
+
+        it "replaces a same-named file set's file with the thumbnail instead of adding one" do
+          factory = build_factory('thumbnail_url' => { 'url' => thumbnail_url, 'file_name' => 'b.png' })
+          allow(factory).to receive(:download_file).with(thumbnail_url).and_return(new_file('b.png'))
+
+          expect { factory.send(:update) }.not_to change(Hyrax::UploadedFile, :count)
+          expect(replaced).to eq [[file_set_b.id, 'b.png', 'new b.png']]
+        end
+
+        it "adds a thumbnail the work has no file set for, keeping the thumbnail's own settings" do
+          factory = build_factory('thumbnail_url' => { 'url' => 'https://example.com/thumbs/c.png', 'file_name' => 'c.png', 'default_thumbnail' => 'true' })
+          allow(factory).to receive(:download_file).and_return(new_file('c.png'))
+          file_set_params = nil
+          allow(factory).to receive(:prep_fileset_content).and_wrap_original do |original, *args|
+            original.call(*args).tap { |_uploads, params| file_set_params = params }
+          end
+
+          expect { factory.send(:update) }.to change(Hyrax::UploadedFile, :count).by(1)
+          expect(file_set_params).to contain_exactly(hash_including(filename: 'c.png', 'default_thumbnail' => 'true'))
+        end
+
+        it "names a thumbnail given as a plain url after the url, without requesting it to find a name" do
+          factory = build_factory('thumbnail_url' => thumbnail_url)
+          allow(factory).to receive(:download_file).with(thumbnail_url).and_return(new_file('b.png'))
+          allow(Faraday).to receive(:head)
+
+          factory.send(:update)
+
+          expect(replaced).to eq [[file_set_b.id, 'b.png', 'new b.png']]
+          expect(Faraday).not_to have_received(:head)
+        end
+
+        it "names a plain url thumbnail without its query or fragment, downloading the whole url" do
+          signed_url = "#{thumbnail_url}?token=first#top"
+          factory = build_factory('thumbnail_url' => signed_url)
+          allow(factory).to receive(:download_file).with(signed_url).and_return(new_file('b.png'))
+
+          factory.send(:update)
+
+          expect(replaced).to eq [[file_set_b.id, 'b.png', 'new b.png']]
+        end
+
+        it "skips a thumbnail whose url isn't an absolute URL, as it does a remote file" do
+          factory = build_factory('thumbnail_url' => { 'url' => '/tmp/c.png', 'file_name' => 'c.png' })
+          allow(factory).to receive(:download_file)
+
+          expect { factory.send(:update) }.not_to change(Hyrax::UploadedFile, :count)
+          expect(factory).not_to have_received(:download_file)
+        end
+      end
+
       it "raises rather than pair uploads with the wrong files when a replaced path isn't among the row's files" do
         factory = build_factory('file' => [new_file('a.png')])
         allow(factory.file_set_factory_inner_workings).to receive(:replaced_paths).and_return(['/elsewhere/a.png'])
@@ -1402,6 +1463,27 @@ module Bulkrax
         inner = described_class::FileFactoryInnerWorkings.new(object_factory: object_factory)
 
         expect(inner.new_remote_files.map { |file| file[:url] }).to eq ['https://example.com/new.jpg']
+      end
+    end
+
+    describe 'updating a file set row with a thumbnail url' do
+      let(:thumbnail_url) { { 'url' => 'https://example.com/thumbs/new.png', 'file_name' => 'new.png' } }
+
+      before { allow(Bulkrax).to receive(:file_model_class).and_return(Hyrax::FileSet) }
+
+      def attributes_for_update(update_files:)
+        factory = described_class.new(attributes: { 'thumbnail_url' => thumbnail_url }, source_identifier_value: 'fs-1', work_identifier: :bulkrax_identifier,
+                                      work_identifier_search_field: 'bulkrax_identifier_tesim', klass: Hyrax::FileSet, update_files: update_files)
+        factory.instance_variable_set(:@object, Hyrax::FileSet.new)
+        factory.send(:transform_attributes, update: true)
+      end
+
+      it "gives the thumbnail to the file set as its remote file in a run that updates files" do
+        expect(attributes_for_update(update_files: true)[:remote_files]).to contain_exactly(hash_including('url' => thumbnail_url['url'], 'file_name' => 'new.png'))
+      end
+
+      it 'leaves the file set its file in a run that updates only metadata' do
+        expect(attributes_for_update(update_files: false)).not_to have_key(:remote_files)
       end
     end
 
