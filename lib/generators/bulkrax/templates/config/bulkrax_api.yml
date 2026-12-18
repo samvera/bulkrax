@@ -6,7 +6,7 @@ bulkrax:
       definition: 'Name for the Importer'
       required: true
     admin_set_id:
-      definition: 'AdminSet ID. If not supplied the default AdminSet is used.'
+      definition: 'AdminSet ID. If not supplied on create, the default AdminSet is used; an update keeps the current one.'
     parser_fields:
       definition: 'Contains additional information which varies depending on the parser. Some is required.'
       type: container
