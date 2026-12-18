@@ -2,6 +2,14 @@
 
 module Bulkrax
   module ValidationHelper
+    # The commit values ImportersController acts on, by action
+    CREATE_COMMITS = ['Create', 'Create and Validate', 'Create and Import'].freeze
+    UPDATE_COMMITS = [
+      'Update Importer', 'Update and Import', 'Update Metadata', 'Update Metadata and Files', 'Update and Replace Files',
+      'Remove and Rerun', 'Update and Harvest Updated Items', 'Update and Re-Harvest All Items'
+    ].freeze
+    VALID_COMMITS = (CREATE_COMMITS + UPDATE_COMMITS).freeze
+
     def valid_create_params?
       valid_importer? && valid_commit? && valid_name? && valid_parser_klass? && no_file_in_parser_fields? && valid_parser_fields?
     end
@@ -54,10 +62,11 @@ module Bulkrax
     end
 
     def valid_commit?
-      return true if params[:commit].present? && valid_commit_message?(params[:commit])
+      commits = action_name == 'create' ? CREATE_COMMITS : UPDATE_COMMITS
+      return true if commits.include?(params[:commit])
       return_value('invalid',
                    :unprocessable_entity,
-                   "[:commit] is required")
+                   "[:commit] must be one of: #{commits.join(', ')}")
       return false
     end
 
@@ -126,21 +135,6 @@ module Bulkrax
                    :unprocessable_entity,
                    "[:base_url], [:importer][:parser_fields][:set] and [:importer][:parser_fields][:collection_name] are required")
       return false
-    end
-
-    def valid_commit_message?(commit)
-      # @todo - manual list because this line causes the importer script to fail - why?
-      # Bulkrax.api_definition['bulkrax']['importer']['commit']['valid_values'].include?(commit)
-      [
-        "Create",
-        "Create and Import",
-        "Update Importer",
-        "Update and Re-Import (update metadata and replace files)",
-        "Update and Harvest Updated Items",
-        "Update and Re-Harvest All Items",
-        "Update and Re-Import (update metadata only)",
-        "Update and Import (importer has not yet been run)"
-      ].include?(commit)
     end
   end
 end

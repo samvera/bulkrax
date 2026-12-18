@@ -102,7 +102,7 @@ def help
   puts 'CREATE:'
   puts '  bin/importer --name "My Import" --parser_klass Bulkrax::CsvParser --commit "Create and Import" --import_file_path /data/tmp/import.csv --auth_token 12345'
   puts 'UPDATE:'
-  puts '  bin/importer --importer_id 1 --commit "Update and Re-Import (update metadata only)" --import_file_path /data/tmp/import.csv --auth_token 12345'
+  puts '  bin/importer --importer_id 1 --commit "Update Metadata" --import_file_path /data/tmp/import.csv --auth_token 12345'
   puts 'PARAMETERS:'
   Bulkrax.api_definition['bulkrax']['importer'].each_pair do |key, value|
     next if key == 'parser_fields'

@@ -69,16 +69,20 @@ bulkrax:
       required:
         - 'Bulkrax::OaiParser'
     commit:
-      definition: 'Commit Message, Bulkrax uses commit messages to decide what action to take.'
+      definition: 'Commit Message, Bulkrax uses commit messages to decide what action to take. The Create values are for new importers, the others for updates.'
       required: true
       valid_values:
         - "Create"
+        - "Create and Validate"
         - "Create and Import"
         - "Update Importer"
-        - "Update and Re-Import (update metadata and replace files)"
-        - "Update and Harvest Updated Items', 'Update and Re-Harvest All Items"
-        - "Update and Re-Import (update metadata only)"
-        - "Update and Import (importer has not yet been run)"
+        - "Update and Import"
+        - "Update Metadata"
+        - "Update Metadata and Files"
+        - "Update and Replace Files"
+        - "Remove and Rerun"
+        - "Update and Harvest Updated Items"
+        - "Update and Re-Harvest All Items"
     auth_token:
       definition: 'Authentication token. Required for JSON requests only. Each token acts as a user; see Bulkrax.api_users.'
       required: true

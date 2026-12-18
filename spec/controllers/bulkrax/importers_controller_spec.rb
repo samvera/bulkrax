@@ -1170,7 +1170,7 @@ module Bulkrax
 
       it 'reruns the importer when an update sends only a commit' do
         allow(Bulkrax::ImporterJob).to receive(:perform_later)
-        put :update, params: { id: own_importer.id, commit: 'Update and Re-Harvest All Items' }
+        put :update, params: { id: own_importer.id, commit: 'Update Metadata' }
         expect(response).to have_http_status(:ok)
         expect(Bulkrax::ImporterJob).to have_received(:perform_later).with(own_importer.id, false)
         expect(own_importer.reload.parser_fields).to include('some_attribute' => 'something')
@@ -1210,6 +1210,38 @@ module Bulkrax
         expect(Bulkrax.object_factory).not_to receive(:find_or_create_default_admin_set_id)
         post :create, params: { importer: create_params[:importer].except(:admin_set_id), commit: 'Not a commit' }
         expect(response).to have_http_status(:unprocessable_entity)
+      end
+
+      it 'accepts the commit values the importer pages submit' do
+        put :update, params: { id: own_importer.id, importer: { name: 'Renamed' }, commit: 'Update Metadata and Files' }
+        expect(response).to have_http_status(:ok)
+      end
+
+      it "imports files on an importer's first run started by Update and Import" do
+        allow(Bulkrax::ImporterJob).to receive(:perform_later)
+        put :update, params: { id: own_importer.id, importer: { name: 'Renamed' }, commit: 'Update and Import' }
+        expect(own_importer.reload.parser_fields).to include('update_files' => true, 'metadata_only' => false)
+      end
+
+      it 'rejects a commit value the importer does not act on, naming the valid ones' do
+        put :update, params: { id: own_importer.id, importer: { name: 'Renamed' }, commit: 'Update and Re-Import (update metadata only)' }
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.body).to include('Update Metadata and Files')
+      end
+
+      it 'rejects a create commit on an update without running the importer' do
+        allow(Bulkrax::ImporterJob).to receive(:perform_later)
+        put :update, params: { id: own_importer.id, commit: 'Create and Validate' }
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.body).to include('Update Metadata')
+        expect(response.body).not_to include('Create and Validate')
+        expect(Bulkrax::ImporterJob).not_to have_received(:perform_later)
+      end
+
+      it 'rejects an update commit on a create' do
+        expect { post :create, params: create_params.merge(commit: 'Update Metadata') }.not_to change(Importer, :count)
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.body).to include('Create and Import')
       end
     end
 
