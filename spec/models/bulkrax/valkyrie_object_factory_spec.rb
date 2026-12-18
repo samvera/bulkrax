@@ -24,6 +24,11 @@ module Bulkrax
 
       it { is_expected.to respond_to(:find) }
       it { is_expected.to respond_to(:find_or_create_default_admin_set) }
+
+      it "returns the id of the repository's default admin set" do
+        allow(Hyrax::AdminSetCreateService).to receive(:find_or_create_default_admin_set).and_return(double(id: Valkyrie::ID.new('6793e5a8')))
+        expect(object_factory.find_or_create_default_admin_set_id).to eq('6793e5a8')
+      end
       it { is_expected.to respond_to(:save!) }
       it { is_expected.to respond_to(:update_index) }
       it { is_expected.to respond_to(:update_index_for_file_sets_of) }
