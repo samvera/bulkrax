@@ -26,14 +26,14 @@ module Bulkrax
       return unless Bulkrax.hyrax_loaded?
 
       if params[:importer][:admin_set_id].blank?
-        params[:importer][:admin_set_id] = Bulkrax.object_factory.default_admin_set_id
+        params[:importer][:admin_set_id] = Bulkrax.object_factory.find_or_create_default_admin_set_id
       else
         Bulkrax.object_factory.find(params[:importer][:admin_set_id])
       end
       return true
     rescue ActiveFedora::ObjectNotFoundError, Bulkrax::ObjectFactoryInterface::ObjectNotFoundError
       logger.warn("AdminSet #{params[:importer][:admin_set_id]} not found. Using default admin set.")
-      params[:importer][:admin_set_id] = Bulkrax.object_factory.default_admin_set_id
+      params[:importer][:admin_set_id] = Bulkrax.object_factory.find_or_create_default_admin_set_id
       return true
     end
 

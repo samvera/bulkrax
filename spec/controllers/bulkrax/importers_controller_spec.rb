@@ -885,6 +885,7 @@ module Bulkrax
         allow(controller).to receive(:current_user).and_call_original
         allow(controller).to receive(:valid_parser_fields?).and_return(true)
         allow(Bulkrax.object_factory).to receive(:find).with('admin_set/default')
+        allow(Bulkrax.object_factory).to receive(:find_or_create_default_admin_set_id).and_return('admin_set/default')
         allow(Bulkrax).to receive(:api_users).and_return('secret' => token_user.email)
         request.headers['Authorization'] = 'Token: secret'
       end
@@ -921,6 +922,12 @@ module Bulkrax
         post :create, params: create_params
         expect(response).to have_http_status(:created)
         expect(Importer.order(:id).last.user_id).to eq(token_user.id)
+      end
+
+      it "gives an importer without an admin set the repository's default admin set" do
+        allow(Bulkrax.object_factory).to receive(:find_or_create_default_admin_set_id).and_return('admin_set/repository-default')
+        post :create, params: { importer: create_params[:importer].except(:admin_set_id), commit: 'Create' }
+        expect(Importer.order(:id).last.admin_set_id).to eq('admin_set/repository-default')
       end
 
       it 'refuses to give the importer another owner' do
@@ -1088,6 +1095,13 @@ module Bulkrax
           expect(own_importer.reload.parser_fields).to include('import_file_path' => '/data/a.csv', 'file_style' => 'Existing Entries')
         end
 
+        it 'replaces an admin set the request names that does not exist with the default' do
+          allow(Bulkrax.object_factory).to receive(:find).with('admin_set/missing').and_raise(Bulkrax::ObjectFactoryInterface::ObjectNotFoundError)
+          allow(Bulkrax.object_factory).to receive(:find_or_create_default_admin_set_id).and_return('admin_set/repository-default')
+          put :update, params: { id: own_importer.id, importer: { name: 'Renamed', admin_set_id: 'admin_set/missing' }, commit: 'Update Importer' }
+          expect(own_importer.reload.admin_set_id).to eq('admin_set/repository-default')
+        end
+
         it "drops the last run's file options when the update starts a run" do
           allow(Bulkrax::ImporterJob).to receive(:perform_later)
           own_importer.update!(parser_fields: own_importer.parser_fields.merge('remove_and_rerun' => true, 'replace_files' => true,
@@ -1167,16 +1181,35 @@ module Bulkrax
         expect(response).to have_http_status(:unprocessable_entity)
       end
 
+      it 'refuses a user who cannot import before looking up the default admin set' do
+        allow_any_instance_of(Ability).to receive(:can_import_works?).and_return(false)
+        expect(Bulkrax.object_factory).not_to receive(:find_or_create_default_admin_set_id)
+        post :create, params: { importer: create_params[:importer].except(:admin_set_id), commit: 'Create' }
+        expect(response).to have_http_status(:forbidden)
+      end
+
       it 'creates an importer without Hyrax' do
         allow(Bulkrax).to receive(:hyrax_loaded?).and_return(false)
         post :create, params: create_params
         expect(response).to have_http_status(:created)
       end
 
+      it 'refuses another owner before looking up the default admin set' do
+        expect(Bulkrax.object_factory).not_to receive(:find_or_create_default_admin_set_id)
+        post :create, params: { importer: create_params[:importer].except(:admin_set_id).merge(user_id: other_user.id), commit: 'Create' }
+        expect(response).to have_http_status(:forbidden)
+      end
+
       it 'explains that a file cannot be sent inside JSON before asking for a path' do
         allow(controller).to receive(:valid_parser_fields?).and_call_original
         post :create, params: { commit: 'Create', importer: { name: 'X', parser_klass: 'Bulkrax::CsvParser', parser_fields: { file: 'x.csv' } } }
         expect(response.body).to include('cannot be sent as JSON')
+      end
+
+      it 'rejects invalid parameters before looking up the default admin set' do
+        expect(Bulkrax.object_factory).not_to receive(:find_or_create_default_admin_set_id)
+        post :create, params: { importer: create_params[:importer].except(:admin_set_id), commit: 'Not a commit' }
+        expect(response).to have_http_status(:unprocessable_entity)
       end
     end
 
