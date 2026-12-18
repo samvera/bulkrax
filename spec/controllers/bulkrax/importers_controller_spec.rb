@@ -1153,6 +1153,17 @@ module Bulkrax
         post :create, params: { importer: create_params[:importer].except(:admin_set_id), commit: 'Not a commit' }
         expect(response).to have_http_status(:unprocessable_entity)
       end
+
+      it 'accepts the commit values the importer pages submit' do
+        put :update, params: { id: own_importer.id, importer: { name: 'Renamed' }, commit: 'Update Metadata and Files' }
+        expect(response).to have_http_status(:ok)
+      end
+
+      it 'rejects a commit value the importer does not act on, naming the valid ones' do
+        put :update, params: { id: own_importer.id, importer: { name: 'Renamed' }, commit: 'Update and Re-Import (update metadata only)' }
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.body).to include('Update Metadata and Files')
+      end
     end
 
     describe 'which requests count as API requests' do
