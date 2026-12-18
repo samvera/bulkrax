@@ -44,12 +44,14 @@ bulkrax:
     set:
       definition: 'The OAI setSpec - required for OAI only'
       required:
-        - 'Bulkrax::OaiParser'
+        - 'Bulkrax::OaiDcParser'
+        - 'Bulkrax::OaiQualifiedDcParser'
       contained_in: parser_fields
     collection_name:
       definition: 'The OAI setName - required for required for OAI only'
       required:
-        - 'Bulkrax::OaiParser'
+        - 'Bulkrax::OaiDcParser'
+        - 'Bulkrax::OaiQualifiedDcParser'
       contained_in: parser_fields
     parser_klass:
       definition: 'Parser name eg. Bulkrax::CsvParser'
@@ -67,7 +69,9 @@ bulkrax:
     base_url:
       definition: 'Base URL for the Endpoint - required for OAI Only'
       required:
-        - 'Bulkrax::OaiParser'
+        - 'Bulkrax::OaiDcParser'
+        - 'Bulkrax::OaiQualifiedDcParser'
+      contained_in: parser_fields
     commit:
       definition: 'Commit Message, Bulkrax uses commit messages to decide what action to take.'
       required: true

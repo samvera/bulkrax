@@ -83,26 +83,29 @@ module Bulkrax
     end
 
     def valid_parser_fields?
-      if params[:importer][:parser_fields].present?
-        case params[:importer][:parser_klass]
-        when 'Bulkrax::OaiParser'
-          return valid_oai?
-        when 'Bulkrax::CsvParser'
-          return valid_csv?
-        when 'Bulkrax::BagitParser'
-          return valid_bagit?
-        else
-          return_value('invalid',
-                       :unprocessable_entity,
-                       "#{params[:importer][:parser_klass]} not recognised")
-          return false
-        end
+      return parser_fields_required if params[:importer][:parser_fields].blank?
+
+      # Compared by name: BagitParser is not defined when BULKRAX_NO_BAGIT is set
+      parser_names = configured_parser_class&.ancestors&.map(&:name) || []
+      if parser_names.include?('Bulkrax::OaiDcParser')
+        valid_oai?
+      elsif parser_names.include?('Bulkrax::BagitParser')
+        valid_bagit?
+      elsif parser_names.include?('Bulkrax::CsvParser')
+        valid_csv?
       else
-        return_value('invalid',
-                     :unprocessable_entity,
-                     "params[:importer][:parser_fields] is required")
-        return false
+        return_value('invalid', :unprocessable_entity, "#{params[:importer][:parser_klass]} not recognised")
+        false
       end
+    end
+
+    def configured_parser_class
+      Bulkrax.parsers.find { |parser| parser[:class_name] == params[:importer][:parser_klass] }&.dig(:class_name)&.safe_constantize
+    end
+
+    def parser_fields_required
+      return_value('invalid', :unprocessable_entity, "params[:importer][:parser_fields] is required")
+      false
     end
 
     def valid_bagit?
@@ -124,12 +127,12 @@ module Bulkrax
     end
 
     def valid_oai?
-      return true if params[:base_url].present? &&
+      return true if params[:importer][:parser_fields][:base_url].present? &&
                      params[:importer][:parser_fields][:set].present? &&
                      params[:importer][:parser_fields][:collection_name].present?
       return_value('invalid',
                    :unprocessable_entity,
-                   "[:base_url], [:importer][:parser_fields][:set] and [:importer][:parser_fields][:collection_name] are required")
+                   "[:importer][:parser_fields] [:base_url], [:set] and [:collection_name] are required")
       return false
     end
 
