@@ -6,7 +6,7 @@ require_relative '../config/environment'
 require 'slop'
 
 def main(opts = {})
-  check_required_params
+  check_required_params(opts)
 
   update = opts[:importer_id].present?
   port = opts[:port].presence
@@ -36,7 +36,7 @@ def main(opts = {})
   puts "#{response.status} - #{response.body.truncate(200)}"
 end
 
-def check_required_params
+def check_required_params(opts)
   if opts[:importer_id].blank? && invalid?(opts)
     puts 'Missing required parameters'
     help
@@ -70,12 +70,11 @@ def build_params(opts = {})
     import_file_path: opts.delete(:import_file_path),
     metadata_prefix: opts.delete(:metadata_prefix),
     set: opts.delete(:set),
-    collection_name: opts.delete(:collection_name)
+    collection_name: opts.delete(:collection_name),
+    base_url: opts.delete(:base_url)
   }.compact
   params[:importer] = opts.compact
-  params[:importer][:user_id] = opts.delete(:user_id)
-  params[:importer][:admin_set_id] = opts.delete(:admin_set_id)
-  params[:importer][:parser_fields] = parser_fields || {}
+  params[:importer][:parser_fields] = parser_fields if parser_fields.any?
   return params.compact
 end
 
