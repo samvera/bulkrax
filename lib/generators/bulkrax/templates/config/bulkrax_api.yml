@@ -41,6 +41,9 @@ bulkrax:
         - 'Bulkrax::RdfEntry'
         - 'Bulkrax::CsvEntry'
       contained_in: parser_fields
+    metadata_prefix:
+      definition: 'The OAI metadataPrefix - OAI only; defaults to oai_dc'
+      contained_in: parser_fields
     set:
       definition: 'The OAI setSpec - required for OAI only'
       required:
