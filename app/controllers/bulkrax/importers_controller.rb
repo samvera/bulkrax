@@ -19,10 +19,7 @@ module Bulkrax
     def index
       # NOTE: We're paginating this in the browser.
       if api_request?
-        # TODO(#1237): Scope API index by token owner once token-to-user wiring
-        # is in place. Until then, API clients see all importers
-        # to preserve backward-compatibility with existing API consumers.
-        @importers = Importer.order(created_at: :desc).all
+        @importers = Importer.accessible_by(current_ability).order(created_at: :desc)
         json_response('index')
       elsif Bulkrax.hyrax_loaded?
         add_importer_breadcrumbs
@@ -31,12 +28,7 @@ module Bulkrax
 
     def importer_table
       order = table_order.presence || Arel.sql('last_imported_at DESC NULLS LAST')
-      # TODO(#1237): API requests bypass ownership scoping here too.
-      @importers = if api_request?
-                     Importer.all
-                   else
-                     Importer.accessible_by(current_ability)
-                   end
+      @importers = Importer.accessible_by(current_ability)
       @importers = @importers.where(importer_table_search) if importer_table_search.present?
       # Count the filtered relation before applying pagination so the UI receives
       # the total number of matching importers, not just the total number of importers.
@@ -102,11 +94,16 @@ module Bulkrax
     # rubocop:disable Metrics/AbcSize
     def create
       if api_request?
+        authorize! :create, Bulkrax::Importer
         return return_json_response unless valid_create_params?
+        owner = api_importer_owner
+        return json_response('invalid', :unprocessable_entity, '[:importer][:user_id] names no user') unless owner
+        check_admin_set
         # authenticate_and_authorize! doesn't build for API requests; build it here
         @importer ||= Importer.new(importer_params)
+        authorize! :create, @importer
       end
-      @importer.user_id = current_user.id
+      @importer.user_id = (owner || current_user).id
       uploads = uploaded_files_scope
       file = file_param
       cloud_files = cloud_params
@@ -386,6 +383,17 @@ module Bulkrax
         path = validate_only ? importer_path(@importer) : importers_path
         redirect_to path, notice: message
       end
+    end
+
+    # An API-created importer belongs to the token's user, unless a user who can manage the named user's importers names another owner
+    # @return [User, nil] nil when the named owner is not a user
+    def api_importer_owner
+      requested = params.dig(:importer, :user_id).presence
+      return current_user if requested.nil? || requested.to_s == current_user.id.to_s
+      owner = User.find_by(id: requested)
+      raise CanCan::AccessDenied, 'Not authorized to set the owner of an importer' unless can?(:manage, Bulkrax::Importer.new(user_id: owner&.id || requested))
+
+      owner
     end
 
     # update methods (for commit deciphering)

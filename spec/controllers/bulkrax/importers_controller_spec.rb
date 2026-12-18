@@ -696,13 +696,13 @@ module Bulkrax
       before do
         allow(controller).to receive(:api_request?).and_return(true)
         allow(Bulkrax.object_factory).to receive(:find).with('admin_set/default')
-        allow(User).to receive(:batch_user).and_return(FactoryBot.create(:user))
         allow(controller).to receive(:valid_parser_fields?).and_return(true)
       end
 
       context 'with valid params' do
         before do
           stub_env('BULKRAX_API_TOKEN', '1234')
+          stub_env('BULKRAX_API_USER_EMAIL', current_user.email)
           request.headers['Authorization'] = 'Token: 1234'
         end
 
@@ -721,6 +721,7 @@ module Bulkrax
       context 'with invalid params' do
         before do
           stub_env('BULKRAX_API_TOKEN', '1234')
+          stub_env('BULKRAX_API_USER_EMAIL', current_user.email)
           request.headers['Authorization'] = 'Token: 1234'
         end
 
@@ -740,7 +741,6 @@ module Bulkrax
       describe 'PUT #update' do
         before do
           allow(Bulkrax.object_factory).to receive(:find).with('admin_set/default')
-          allow(User).to receive(:batch_user).and_return(FactoryBot.create(:user))
         end
 
         context 'with valid params' do
@@ -755,6 +755,7 @@ module Bulkrax
 
           before do
             stub_env('BULKRAX_API_TOKEN', '1234')
+            stub_env('BULKRAX_API_USER_EMAIL', current_user.email)
             request.headers['Authorization'] = 'Token: 1234'
           end
 
@@ -775,6 +776,7 @@ module Bulkrax
         context 'with invalid params' do
           before do
             stub_env('BULKRAX_API_TOKEN', '1234')
+            stub_env('BULKRAX_API_USER_EMAIL', current_user.email)
             request.headers['Authorization'] = 'Token: 1234'
           end
 
@@ -796,7 +798,8 @@ module Bulkrax
 
       describe 'DELETE #destroy' do
         before do
-          ENV['BULKRAX_API_TOKEN'] = '1234'
+          stub_env('BULKRAX_API_TOKEN', '1234')
+          stub_env('BULKRAX_API_USER_EMAIL', current_user.email)
           request.headers['Authorization'] = 'Token: 1234'
         end
 
@@ -816,12 +819,13 @@ module Bulkrax
       end
 
       describe 'GET #entry_table' do
-        let(:importer) { FactoryBot.create(:bulkrax_importer) }
+        let(:importer) { FactoryBot.create(:bulkrax_importer, user: current_user) }
         let(:valid_session) { {} }
 
         before do
           allow(controller).to receive(:table_order).and_return('created_at asc')
-          ENV['BULKRAX_API_TOKEN'] = '1234'
+          stub_env('BULKRAX_API_TOKEN', '1234')
+          stub_env('BULKRAX_API_USER_EMAIL', current_user.email)
           request.headers['Authorization'] = 'Token: 1234'
         end
 
@@ -852,6 +856,165 @@ module Bulkrax
             expect(entry_ids_in_response).not_to include(non_matching_entry1.id, non_matching_entry2.id)
           end
         end
+      end
+    end
+
+    describe 'requests authenticated by an API token' do
+      let(:token_user) { FactoryBot.create(:user) }
+      let(:other_user) { FactoryBot.create(:user) }
+      let!(:own_importer) { Importer.create!(valid_attributes.merge(name: 'Own', user_id: token_user.id)) }
+      let!(:others_importer) { Importer.create!(valid_attributes.merge(name: 'Other', user_id: other_user.id)) }
+      let(:create_params) { { importer: valid_attributes.except(:user_id), commit: 'Create' } }
+
+      before do
+        allow(controller).to receive(:api_request?).and_return(true)
+        allow(controller).to receive(:current_user).and_call_original
+        allow(controller).to receive(:valid_parser_fields?).and_return(true)
+        allow(Bulkrax.object_factory).to receive(:find).with('admin_set/default')
+        allow(Bulkrax).to receive(:api_users).and_return('secret' => token_user.email)
+        request.headers['Authorization'] = 'Token: secret'
+      end
+
+      it "lists only the token user's importers" do
+        get :index
+        expect(JSON.parse(response.body).map { |importer| importer['id'] }).to eq([own_importer.id])
+      end
+
+      it "applies the token user's abilities when another user's were already loaded" do
+        controller.instance_variable_set(:@current_ability, Ability.new(other_user))
+        get :show, params: { id: others_importer.id }
+        expect(response).to have_http_status(:forbidden)
+      end
+
+      it "counts and pages only the token user's importers in the importer table" do
+        get :importer_table, format: :json
+        body = JSON.parse(response.body)
+        expect(body['recordsTotal']).to eq(1)
+        expect(body['data'].size).to eq(1)
+      end
+
+      it "refuses another user's importer" do
+        get :show, params: { id: others_importer.id }
+        expect(response).to have_http_status(:forbidden)
+      end
+
+      it "does not destroy another user's importer" do
+        expect { delete :destroy, params: { id: others_importer.id } }.not_to change(Importer, :count)
+        expect(response).to have_http_status(:forbidden)
+      end
+
+      it 'creates an importer owned by the token user' do
+        post :create, params: create_params
+        expect(response).to have_http_status(:created)
+        expect(Importer.order(:id).last.user_id).to eq(token_user.id)
+      end
+
+      it 'refuses to give the importer another owner' do
+        expect { post :create, params: create_params.deep_merge(importer: { user_id: other_user.id }) }.not_to change(Importer, :count)
+        expect(response).to have_http_status(:forbidden)
+      end
+
+      it 'accepts the token user as the named owner' do
+        post :create, params: create_params.deep_merge(importer: { user_id: token_user.id })
+        expect(response).to have_http_status(:created)
+      end
+
+      context "when the token user can manage only their own importers" do
+        before do
+          ability = Object.new.extend(CanCan::Ability)
+          ability.can :create, Bulkrax::Importer
+          ability.can :manage, Bulkrax::Importer, user_id: token_user.id
+          allow(controller).to receive(:current_ability).and_return(ability)
+        end
+
+        it 'refuses to give the importer another owner' do
+          expect { post :create, params: create_params.deep_merge(importer: { user_id: other_user.id }) }.not_to change(Importer, :count)
+          expect(response).to have_http_status(:forbidden)
+        end
+
+        it 'refuses an owner that is not a user without saying so' do
+          post :create, params: create_params.deep_merge(importer: { user_id: 0 })
+          expect(response).to have_http_status(:forbidden)
+        end
+      end
+
+      context 'when the token user may create importers only in one admin set' do
+        before do
+          ability = Object.new.extend(CanCan::Ability)
+          ability.can :create, Bulkrax::Importer, admin_set_id: 'admin_set/allowed'
+          allow(controller).to receive(:current_ability).and_return(ability)
+        end
+
+        it 'refuses an importer in another admin set' do
+          expect { post :create, params: create_params }.not_to change(Importer, :count)
+          expect(response).to have_http_status(:forbidden)
+        end
+      end
+
+      context 'when the token user can manage every importer' do
+        before { allow_any_instance_of(Ability).to receive(:can_admin_importers?).and_return(true) }
+
+        it 'lists every importer' do
+          get :index
+          expect(JSON.parse(response.body).map { |importer| importer['id'] }).to contain_exactly(own_importer.id, others_importer.id)
+        end
+
+        it 'gives the importer the owner it names' do
+          post :create, params: create_params.deep_merge(importer: { user_id: other_user.id })
+          expect(Importer.order(:id).last.user_id).to eq(other_user.id)
+        end
+
+        it 'rejects an owner that is not a user' do
+          expect { post :create, params: create_params.deep_merge(importer: { user_id: 0 }) }.not_to change(Importer, :count)
+          expect(response).to have_http_status(:unprocessable_entity)
+        end
+      end
+
+      it 'refuses a token no user is mapped to' do
+        request.headers['Authorization'] = 'Token: unknown'
+        get :index
+        expect(response).to have_http_status(:unauthorized)
+        expect(response.body).not_to include('Own')
+      end
+
+      it 'refuses a token whose email names no user' do
+        allow(Bulkrax).to receive(:api_users).and_return('secret' => 'nobody@example.com')
+        get :index
+        expect(response).to have_http_status(:unauthorized)
+      end
+
+      it 'refuses a token when no API user is configured' do
+        allow(Bulkrax).to receive(:api_users).and_call_original
+        stub_env('BULKRAX_API_TOKEN', 'secret')
+        stub_env('BULKRAX_API_USER_EMAIL', nil)
+        get :index
+        expect(response).to have_http_status(:unauthorized)
+      end
+
+      it 'passes the token and the request to a custom resolver' do
+        resolver = ->(token, request) { token_user if token == 'secret' && request.is_a?(ActionDispatch::Request) }
+        allow(Bulkrax).to receive(:api_user_resolver).and_return(resolver)
+        allow(Bulkrax).to receive(:api_users).and_return({})
+        get :index
+        expect(response).to have_http_status(:ok)
+      end
+
+      it 'creates an importer without Hyrax' do
+        allow(Bulkrax).to receive(:hyrax_loaded?).and_return(false)
+        post :create, params: create_params
+        expect(response).to have_http_status(:created)
+      end
+    end
+
+    describe 'which requests count as API requests' do
+      it 'counts a JSON content type with a charset' do
+        request.headers['Content-Type'] = 'application/json; charset=utf-8'
+        expect(controller.send(:api_request?)).to be true
+      end
+
+      it 'does not count a form submission' do
+        request.headers['Content-Type'] = 'application/x-www-form-urlencoded'
+        expect(controller.send(:api_request?)).to be false
       end
     end
 

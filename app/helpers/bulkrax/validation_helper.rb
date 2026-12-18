@@ -3,17 +3,12 @@
 module Bulkrax
   module ValidationHelper
     def valid_create_params?
-      check_admin_set
-      check_user
-      return true if valid_importer? && valid_commit? &&
-                     valid_name? && valid_parser_klass? &&
-                     valid_parser_fields?
+      valid_importer? && valid_commit? && valid_name? && valid_parser_klass? && valid_parser_fields?
     end
 
     def valid_update_params?
       check_admin_set
-      check_user
-      return valid_commit?
+      valid_commit?
     end
 
     def check_admin_set
@@ -28,19 +23,6 @@ module Bulkrax
     rescue ActiveFedora::ObjectNotFoundError, Bulkrax::ObjectFactoryInterface::ObjectNotFoundError
       logger.warn("AdminSet #{params[:importer][:admin_set_id]} not found. Using default admin set.")
       params[:importer][:admin_set_id] = Bulkrax.object_factory.default_admin_set_id
-      return true
-    end
-
-    def check_user
-      if params[:importer][:user_id].blank?
-        params[:importer][:user_id] = User.batch_user.id
-      else
-        User.find(params[:importer][:user_id])
-      end
-      return true
-    rescue ActiveRecord::RecordNotFound
-      logger.warn("User #{params[:importer][:user_id]} not found. Using default batch_user.")
-      params[:importer][:user_id] = User.batch_user.id
       return true
     end
 
