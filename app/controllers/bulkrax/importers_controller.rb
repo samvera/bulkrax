@@ -158,7 +158,7 @@ module Bulkrax
       # Assign the proposed attributes in memory first, so an unsafe cloud
       # selection is rejected before anything is persisted; the rescue
       # below then leaves the importer's persisted attributes untouched.
-      assign_attributes_keeping_row_ids
+      assign_update_attributes(new_file: file.present? || uploads.present?)
       preflight_cloud_files!(cloud_files)
 
       if @importer.save
@@ -268,11 +268,34 @@ module Bulkrax
       params.except(:selected_files)
     end
 
-    # The form does not carry the row ids that an entry re-run later still needs (CsvParser#record_row_ids)
-    def assign_attributes_keeping_row_ids
+    # The form does not carry the row ids that an entry re-run later still needs (CsvParser#record_row_ids).
+    # An API update changes only the parser fields it sends, unless it brings a new file (see #merged_api_parser_fields)
+    # or another parser, whose fields replace the saved ones.
+    def assign_update_attributes(new_file:)
       row_ids = @importer.parser_fields['row_ids']
-      @importer.assign_attributes(importer_params)
+      attributes = api_request? && params[:importer].blank? ? {} : importer_params
+      sent = attributes[:parser_fields]&.to_h
+      new_file ||= sent&.key?('import_file_path')
+      new_parser = attributes[:parser_klass].present? && attributes[:parser_klass] != @importer.parser_klass
+      attributes[:parser_fields] = new_parser ? (sent || {}) : merged_api_parser_fields(sent || {}, new_file) if api_request?
+      @importer.assign_attributes(attributes)
       @importer.parser_fields['row_ids'] = row_ids if row_ids && @importer.parser.create_new_records?
+    end
+
+    # Parser fields that together say where an import reads its records from
+    IMPORT_SOURCE_FIELDS = %w[import_file_path file_style entry_statuses attachments_zip_path cloud_file_paths original_file_paths
+                              partial_import_file_path].freeze
+
+    # Set from the commit of each update that starts a run, and read again by the importer's scheduled runs.
+    # "Update and Harvest Updated Items" clears them without saving, so a run must not inherit them from the saved fields.
+    RUN_OPTION_FIELDS = %w[update_files replace_files remove_and_rerun metadata_only].freeze
+
+    # A new file replaces the saved import source; the request's own source fields still apply
+    def merged_api_parser_fields(sent, new_file)
+      kept = @importer.parser_fields.except('row_ids')
+      kept = kept.except(*RUN_OPTION_FIELDS) unless params[:commit] == 'Update Importer'
+      kept = kept.except(*IMPORT_SOURCE_FIELDS) if new_file
+      kept.merge(sent)
     end
 
     def importable_parser_fields

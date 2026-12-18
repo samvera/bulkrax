@@ -3,12 +3,23 @@
 module Bulkrax
   module ValidationHelper
     def valid_create_params?
-      valid_importer? && valid_commit? && valid_name? && valid_parser_klass? && valid_parser_fields?
+      valid_importer? && valid_commit? && valid_name? && valid_parser_klass? && no_file_in_parser_fields? && valid_parser_fields?
     end
 
+    # An update that sends only a commit reruns the importer as it is
     def valid_update_params?
-      check_admin_set
-      valid_commit?
+      params[:importer] = {} if params[:importer].nil?
+      return false unless valid_importer?(allow_empty: true)
+      check_admin_set if params[:importer].key?(:admin_set_id)
+      valid_commit? && no_file_in_parser_fields?
+    end
+
+    # A JSON request cannot carry an upload
+    def no_file_in_parser_fields?
+      parser_fields = params[:importer][:parser_fields]
+      return true unless parser_fields.respond_to?(:key?) && parser_fields.key?(:file)
+      return_value('invalid', :unprocessable_entity, '[:importer][:parser_fields][:file] cannot be sent as JSON; give a server path in [:importer][:parser_fields][:import_file_path]')
+      false
     end
 
     def check_admin_set
@@ -34,8 +45,8 @@ module Bulkrax
       json_response(@return_value[0], @return_value[1], @return_value[2])
     end
 
-    def valid_importer?
-      return true if params[:importer].present?
+    def valid_importer?(allow_empty: false)
+      return true if params[:importer].is_a?(ActionController::Parameters) && (allow_empty || params[:importer].present?)
       return_value('invalid',
                    :unprocessable_entity,
                    "Missing required parameters")
