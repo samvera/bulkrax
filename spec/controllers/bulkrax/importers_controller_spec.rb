@@ -1181,6 +1181,27 @@ module Bulkrax
         expect(response).to have_http_status(:unprocessable_entity)
       end
 
+      it 'creates an OAI importer from the fields the importer form sends' do
+        allow(controller).to receive(:valid_parser_fields?).and_call_original
+        post :create, params: { commit: 'Create', importer: { name: 'Harvest', parser_klass: 'Bulkrax::OaiQualifiedDcParser',
+                                                              parser_fields: { base_url: 'http://oai.example.com/oai', set: 'all', collection_name: 'All' } } }
+        expect(response).to have_http_status(:created)
+        expect(Importer.order(:id).last.parser_fields['base_url']).to eq('http://oai.example.com/oai')
+      end
+
+      it 'rejects a parser the API cannot validate' do
+        allow(controller).to receive(:valid_parser_fields?).and_call_original
+        post :create, params: { commit: 'Create', importer: { name: 'X', parser_klass: 'Bulkrax::XmlParser', parser_fields: { import_file_path: '/data/a.xml' } } }
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.body).to include('Bulkrax::XmlParser not recognised')
+      end
+
+      it 'rejects a parser that is not configured' do
+        allow(controller).to receive(:valid_parser_fields?).and_call_original
+        post :create, params: { commit: 'Create', importer: { name: 'X', parser_klass: 'Bulkrax::VERSION', parser_fields: { import_file_path: '/data/a.csv' } } }
+        expect(response).to have_http_status(:unprocessable_entity)
+      end
+
       it 'refuses a user who cannot import before looking up the default admin set' do
         allow_any_instance_of(Ability).to receive(:can_import_works?).and_return(false)
         expect(Bulkrax.object_factory).not_to receive(:find_or_create_default_admin_set_id)
@@ -1210,6 +1231,13 @@ module Bulkrax
         expect(Bulkrax.object_factory).not_to receive(:find_or_create_default_admin_set_id)
         post :create, params: { importer: create_params[:importer].except(:admin_set_id), commit: 'Not a commit' }
         expect(response).to have_http_status(:unprocessable_entity)
+      end
+
+      it 'requires the BagIt fields of a BagIt importer' do
+        allow(controller).to receive(:valid_parser_fields?).and_call_original
+        post :create, params: { commit: 'Create', importer: { name: 'Bag', parser_klass: 'Bulkrax::BagitParser', parser_fields: { import_file_path: '/data/bag' } } }
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.body).to include('metadata_format')
       end
 
       it 'accepts the commit values the importer pages submit' do
