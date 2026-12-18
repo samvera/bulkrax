@@ -63,7 +63,7 @@ bulkrax:
     field_mapping:
       definition: 'See bulkrax/lib/bulkrax.rb for further information'
     user_id:
-      definition: 'ID of the User creating the Importer. If not supplied, the batch_user will be used.'
+      definition: 'ID of the User who will own the Importer. If not supplied, the user the token acts as. Only a user allowed to manage importers owned by that user can name them. Used for Create only.'
     base_url:
       definition: 'Base URL for the Endpoint - required for OAI Only'
       required:
@@ -80,7 +80,7 @@ bulkrax:
         - "Update and Re-Import (update metadata only)"
         - "Update and Import (importer has not yet been run)"
     auth_token:
-      definition: 'Authentication token. Required for JSON requests only.'
+      definition: 'Authentication token. Required for JSON requests only. Each token acts as a user; see Bulkrax.api_users.'
       required: true
     port:
       definition: 'Port to use in http request. Defaults to 80. May need to set to 3000 when running in the development environment'

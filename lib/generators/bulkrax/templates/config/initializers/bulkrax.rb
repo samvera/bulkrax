@@ -79,6 +79,12 @@ Bulkrax.setup do |config|
   # Specify the delimiter for joining an attribute's multi-value array into a string.  Note: the
   # specific delimeter should likely be present in the multi_value_element_split_on expression.
   # config.multi_value_element_join_on = ' | '
+
+  # Each importer API token acts as a user, with that user's permissions. A token no user is mapped to is refused.
+  # For a single token, set the BULKRAX_API_TOKEN and BULKRAX_API_USER_EMAIL environment variables instead.
+  # config.api_users = { ENV['CATALOG_API_TOKEN'] => 'catalog@example.com' }
+  # To look users up another way, supply a callable that returns a user, or nil to refuse the request
+  # config.api_user_resolver = ->(token, request) { MyApiToken.find_by(token: token)&.user }
 end
 
 # Sidebar for hyrax 3+ support
