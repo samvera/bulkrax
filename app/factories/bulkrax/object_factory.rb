@@ -140,6 +140,12 @@ module Bulkrax
       AdminSet.find_or_create_default_admin_set_id
     end
 
+    def self.find_or_create_default_admin_set_id
+      return find_or_create_default_admin_set.to_s unless Hyrax::AdminSetCreateService.respond_to?(:find_or_create_default_admin_set)
+
+      Hyrax::AdminSetCreateService.find_or_create_default_admin_set.id.to_s
+    end
+
     def self.publish(**)
       return true
     end

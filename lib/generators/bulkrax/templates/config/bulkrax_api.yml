@@ -6,7 +6,7 @@ bulkrax:
       definition: 'Name for the Importer'
       required: true
     admin_set_id:
-      definition: 'AdminSet ID. If not supplied the default AdminSet is used.'
+      definition: 'AdminSet ID. If not supplied on create, the default AdminSet is used; an update keeps the current one.'
     parser_fields:
       definition: 'Contains additional information which varies depending on the parser. Some is required.'
       type: container
@@ -44,12 +44,14 @@ bulkrax:
     set:
       definition: 'The OAI setSpec - required for OAI only'
       required:
-        - 'Bulkrax::OaiParser'
+        - 'Bulkrax::OaiDcParser'
+        - 'Bulkrax::OaiQualifiedDcParser'
       contained_in: parser_fields
     collection_name:
       definition: 'The OAI setName - required for required for OAI only'
       required:
-        - 'Bulkrax::OaiParser'
+        - 'Bulkrax::OaiDcParser'
+        - 'Bulkrax::OaiQualifiedDcParser'
       contained_in: parser_fields
     parser_klass:
       definition: 'Parser name eg. Bulkrax::CsvParser'
@@ -63,24 +65,30 @@ bulkrax:
     field_mapping:
       definition: 'See bulkrax/lib/bulkrax.rb for further information'
     user_id:
-      definition: 'ID of the User creating the Importer. If not supplied, the batch_user will be used.'
+      definition: 'ID of the User who will own the Importer. If not supplied, the user the token acts as. Only a user allowed to manage importers owned by that user can name them. Used for Create only.'
     base_url:
       definition: 'Base URL for the Endpoint - required for OAI Only'
       required:
-        - 'Bulkrax::OaiParser'
+        - 'Bulkrax::OaiDcParser'
+        - 'Bulkrax::OaiQualifiedDcParser'
+      contained_in: parser_fields
     commit:
       definition: 'Commit Message, Bulkrax uses commit messages to decide what action to take.'
       required: true
       valid_values:
         - "Create"
+        - "Create and Validate"
         - "Create and Import"
         - "Update Importer"
-        - "Update and Re-Import (update metadata and replace files)"
-        - "Update and Harvest Updated Items', 'Update and Re-Harvest All Items"
-        - "Update and Re-Import (update metadata only)"
-        - "Update and Import (importer has not yet been run)"
+        - "Update and Import"
+        - "Update Metadata"
+        - "Update Metadata and Files"
+        - "Update and Replace Files"
+        - "Remove and Rerun"
+        - "Update and Harvest Updated Items"
+        - "Update and Re-Harvest All Items"
     auth_token:
-      definition: 'Authentication token. Required for JSON requests only.'
+      definition: 'Authentication token. Required for JSON requests only. Each token acts as a user; see Bulkrax.api_users.'
       required: true
     port:
       definition: 'Port to use in http request. Defaults to 80. May need to set to 3000 when running in the development environment'
