@@ -156,6 +156,13 @@ module Bulkrax
         get :show, params: { id: importer.to_param }, session: valid_session
         expect(response).to be_successful
       end
+
+      it "turns away another user's importer with the not-authorized message" do
+        importer = Importer.create! valid_attributes.merge(user_id: FactoryBot.create(:user).id)
+        get :show, params: { id: importer.to_param }, session: valid_session
+        expect(response).to redirect_to('/')
+        expect(flash[:alert]).to eq('You are not authorized to access this page.')
+      end
     end
 
     describe 'GET #new' do

@@ -67,6 +67,14 @@ module Bulkrax
       authorize! action_name.to_sym, record
     end
 
+    # cancancan 1.x, which hydra-editor 6.1 still requires, builds its default message with an I18n call Ruby 3 rejects,
+    # so a refusal without a message failed with a 500
+    def authorize!(action, subject, *args)
+      return super if args.last.is_a?(Hash) && args.last.key?(:message)
+
+      super(action, subject, *args, message: I18n.t(:'unauthorized.default', default: 'You are not authorized to access this page.'))
+    end
+
     private
 
     def authorize_collection!(ability_method)
