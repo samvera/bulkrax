@@ -6,10 +6,10 @@ require_relative '../config/environment'
 require 'slop'
 
 def main(opts = {})
-  check_required_params
+  check_required_params(opts)
 
   update = opts[:importer_id].present?
-  port = opts[:port].presence
+  port = opts.delete(:port).presence
   url = build_url(opts.delete(:importer_id), opts.delete(:url), port)
 
   headers = { 'Content-Type' => 'application/json' }
@@ -36,7 +36,7 @@ def main(opts = {})
   puts "#{response.status} - #{response.body.truncate(200)}"
 end
 
-def check_required_params
+def check_required_params(opts)
   if opts[:importer_id].blank? && invalid?(opts)
     puts 'Missing required parameters'
     help
@@ -70,12 +70,11 @@ def build_params(opts = {})
     import_file_path: opts.delete(:import_file_path),
     metadata_prefix: opts.delete(:metadata_prefix),
     set: opts.delete(:set),
-    collection_name: opts.delete(:collection_name)
+    collection_name: opts.delete(:collection_name),
+    base_url: opts.delete(:base_url)
   }.compact
   params[:importer] = opts.compact
-  params[:importer][:user_id] = opts.delete(:user_id)
-  params[:importer][:admin_set_id] = opts.delete(:admin_set_id)
-  params[:importer][:parser_fields] = parser_fields || {}
+  params[:importer][:parser_fields] = parser_fields if parser_fields.any?
   return params.compact
 end
 
@@ -102,7 +101,7 @@ def help
   puts 'CREATE:'
   puts '  bin/importer --name "My Import" --parser_klass Bulkrax::CsvParser --commit "Create and Import" --import_file_path /data/tmp/import.csv --auth_token 12345'
   puts 'UPDATE:'
-  puts '  bin/importer --importer_id 1 --commit "Update and Re-Import (update metadata only)" --import_file_path /data/tmp/import.csv --auth_token 12345'
+  puts '  bin/importer --importer_id 1 --commit "Update Metadata" --import_file_path /data/tmp/import.csv --auth_token 12345'
   puts 'PARAMETERS:'
   Bulkrax.api_definition['bulkrax']['importer'].each_pair do |key, value|
     next if key == 'parser_fields'

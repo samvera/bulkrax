@@ -156,6 +156,13 @@ module Bulkrax
         get :show, params: { id: importer.to_param }, session: valid_session
         expect(response).to be_successful
       end
+
+      it "turns away another user's importer with the not-authorized message" do
+        importer = Importer.create! valid_attributes.merge(user_id: FactoryBot.create(:user).id)
+        get :show, params: { id: importer.to_param }, session: valid_session
+        expect(response).to redirect_to('/')
+        expect(flash[:alert]).to eq('You are not authorized to access this page.')
+      end
     end
 
     describe 'GET #new' do
@@ -469,6 +476,13 @@ module Bulkrax
           expect(importer.name).to eq('Test Importer Updated')
         end
 
+        it 'drops the saved parser fields the form leaves out' do
+          importer = Importer.create! valid_attributes.merge(parser_fields: { 'visibility' => 'restricted' })
+          put :update, params: { id: importer.to_param, importer: new_attributes }, session: valid_session
+          expect(importer.reload.parser_fields).to include('some_attribute' => 'something')
+          expect(importer.parser_fields).not_to have_key('visibility')
+        end
+
         it 'redirects to the importer' do
           importer = Importer.create! valid_attributes
           put :update, params: { id: importer.to_param, importer: valid_attributes }, session: valid_session
@@ -696,13 +710,13 @@ module Bulkrax
       before do
         allow(controller).to receive(:api_request?).and_return(true)
         allow(Bulkrax.object_factory).to receive(:find).with('admin_set/default')
-        allow(User).to receive(:batch_user).and_return(FactoryBot.create(:user))
         allow(controller).to receive(:valid_parser_fields?).and_return(true)
       end
 
       context 'with valid params' do
         before do
           stub_env('BULKRAX_API_TOKEN', '1234')
+          stub_env('BULKRAX_API_USER_EMAIL', current_user.email)
           request.headers['Authorization'] = 'Token: 1234'
         end
 
@@ -721,6 +735,7 @@ module Bulkrax
       context 'with invalid params' do
         before do
           stub_env('BULKRAX_API_TOKEN', '1234')
+          stub_env('BULKRAX_API_USER_EMAIL', current_user.email)
           request.headers['Authorization'] = 'Token: 1234'
         end
 
@@ -740,7 +755,6 @@ module Bulkrax
       describe 'PUT #update' do
         before do
           allow(Bulkrax.object_factory).to receive(:find).with('admin_set/default')
-          allow(User).to receive(:batch_user).and_return(FactoryBot.create(:user))
         end
 
         context 'with valid params' do
@@ -755,6 +769,7 @@ module Bulkrax
 
           before do
             stub_env('BULKRAX_API_TOKEN', '1234')
+            stub_env('BULKRAX_API_USER_EMAIL', current_user.email)
             request.headers['Authorization'] = 'Token: 1234'
           end
 
@@ -775,6 +790,7 @@ module Bulkrax
         context 'with invalid params' do
           before do
             stub_env('BULKRAX_API_TOKEN', '1234')
+            stub_env('BULKRAX_API_USER_EMAIL', current_user.email)
             request.headers['Authorization'] = 'Token: 1234'
           end
 
@@ -796,7 +812,8 @@ module Bulkrax
 
       describe 'DELETE #destroy' do
         before do
-          ENV['BULKRAX_API_TOKEN'] = '1234'
+          stub_env('BULKRAX_API_TOKEN', '1234')
+          stub_env('BULKRAX_API_USER_EMAIL', current_user.email)
           request.headers['Authorization'] = 'Token: 1234'
         end
 
@@ -816,12 +833,13 @@ module Bulkrax
       end
 
       describe 'GET #entry_table' do
-        let(:importer) { FactoryBot.create(:bulkrax_importer) }
+        let(:importer) { FactoryBot.create(:bulkrax_importer, user: current_user) }
         let(:valid_session) { {} }
 
         before do
           allow(controller).to receive(:table_order).and_return('created_at asc')
-          ENV['BULKRAX_API_TOKEN'] = '1234'
+          stub_env('BULKRAX_API_TOKEN', '1234')
+          stub_env('BULKRAX_API_USER_EMAIL', current_user.email)
           request.headers['Authorization'] = 'Token: 1234'
         end
 
@@ -852,6 +870,418 @@ module Bulkrax
             expect(entry_ids_in_response).not_to include(non_matching_entry1.id, non_matching_entry2.id)
           end
         end
+      end
+    end
+
+    describe 'requests authenticated by an API token' do
+      let(:token_user) { FactoryBot.create(:user) }
+      let(:other_user) { FactoryBot.create(:user) }
+      let!(:own_importer) { Importer.create!(valid_attributes.merge(name: 'Own', user_id: token_user.id)) }
+      let!(:others_importer) { Importer.create!(valid_attributes.merge(name: 'Other', user_id: other_user.id)) }
+      let(:create_params) { { importer: valid_attributes.except(:user_id), commit: 'Create' } }
+
+      before do
+        allow(controller).to receive(:api_request?).and_return(true)
+        allow(controller).to receive(:current_user).and_call_original
+        allow(controller).to receive(:valid_parser_fields?).and_return(true)
+        allow(Bulkrax.object_factory).to receive(:find).with('admin_set/default')
+        allow(Bulkrax.object_factory).to receive(:find_or_create_default_admin_set_id).and_return('admin_set/default')
+        allow(Bulkrax).to receive(:api_users).and_return('secret' => token_user.email)
+        request.headers['Authorization'] = 'Token: secret'
+      end
+
+      it "lists only the token user's importers" do
+        get :index
+        expect(JSON.parse(response.body).map { |importer| importer['id'] }).to eq([own_importer.id])
+      end
+
+      it "applies the token user's abilities when another user's were already loaded" do
+        controller.instance_variable_set(:@current_ability, Ability.new(other_user))
+        get :show, params: { id: others_importer.id }
+        expect(response).to have_http_status(:forbidden)
+      end
+
+      it "counts and pages only the token user's importers in the importer table" do
+        get :importer_table, format: :json
+        body = JSON.parse(response.body)
+        expect(body['recordsTotal']).to eq(1)
+        expect(body['data'].size).to eq(1)
+      end
+
+      it "refuses another user's importer" do
+        get :show, params: { id: others_importer.id }
+        expect(response).to have_http_status(:forbidden)
+      end
+
+      it "does not destroy another user's importer" do
+        expect { delete :destroy, params: { id: others_importer.id } }.not_to change(Importer, :count)
+        expect(response).to have_http_status(:forbidden)
+      end
+
+      it 'creates an importer owned by the token user' do
+        post :create, params: create_params
+        expect(response).to have_http_status(:created)
+        expect(Importer.order(:id).last.user_id).to eq(token_user.id)
+      end
+
+      it "gives an importer without an admin set the repository's default admin set" do
+        allow(Bulkrax.object_factory).to receive(:find_or_create_default_admin_set_id).and_return('admin_set/repository-default')
+        post :create, params: { importer: create_params[:importer].except(:admin_set_id), commit: 'Create' }
+        expect(Importer.order(:id).last.admin_set_id).to eq('admin_set/repository-default')
+      end
+
+      it 'refuses to give the importer another owner' do
+        expect { post :create, params: create_params.deep_merge(importer: { user_id: other_user.id }) }.not_to change(Importer, :count)
+        expect(response).to have_http_status(:forbidden)
+      end
+
+      it 'accepts the token user as the named owner' do
+        post :create, params: create_params.deep_merge(importer: { user_id: token_user.id })
+        expect(response).to have_http_status(:created)
+      end
+
+      context "when the token user can manage only their own importers" do
+        before do
+          ability = Object.new.extend(CanCan::Ability)
+          ability.can :create, Bulkrax::Importer
+          ability.can :manage, Bulkrax::Importer, user_id: token_user.id
+          allow(controller).to receive(:current_ability).and_return(ability)
+        end
+
+        it 'refuses to give the importer another owner' do
+          expect { post :create, params: create_params.deep_merge(importer: { user_id: other_user.id }) }.not_to change(Importer, :count)
+          expect(response).to have_http_status(:forbidden)
+        end
+
+        it 'refuses an owner that is not a user without saying so' do
+          post :create, params: create_params.deep_merge(importer: { user_id: 0 })
+          expect(response).to have_http_status(:forbidden)
+        end
+      end
+
+      context 'when the token user can manage the importers of one admin set' do
+        before do
+          ability = Object.new.extend(CanCan::Ability)
+          ability.can :create, Bulkrax::Importer
+          ability.can :manage, Bulkrax::Importer, admin_set_id: 'admin_set/allowed'
+          allow(controller).to receive(:current_ability).and_return(ability)
+          allow(Bulkrax.object_factory).to receive(:find).with('admin_set/allowed')
+        end
+
+        it 'gives an importer in that admin set the owner it names' do
+          post :create, params: create_params.deep_merge(importer: { admin_set_id: 'admin_set/allowed', user_id: other_user.id })
+          expect(response).to have_http_status(:created)
+          expect(Importer.order(:id).last.user_id).to eq(other_user.id)
+        end
+
+        it 'refuses another owner when the admin set it names is replaced by the default' do
+          allow(Bulkrax.object_factory).to receive(:find).with('admin_set/allowed').and_raise(Bulkrax::ObjectFactoryInterface::ObjectNotFoundError)
+          params = create_params.deep_merge(importer: { admin_set_id: 'admin_set/allowed', user_id: other_user.id })
+          expect { post :create, params: params }.not_to change(Importer, :count)
+          expect(response).to have_http_status(:forbidden)
+        end
+      end
+
+      context 'when the token user may create importers only in one admin set' do
+        before do
+          ability = Object.new.extend(CanCan::Ability)
+          ability.can :create, Bulkrax::Importer, admin_set_id: 'admin_set/allowed'
+          allow(controller).to receive(:current_ability).and_return(ability)
+        end
+
+        it 'refuses an importer in another admin set' do
+          expect { post :create, params: create_params }.not_to change(Importer, :count)
+          expect(response).to have_http_status(:forbidden)
+        end
+      end
+
+      context 'when the token user may create only importers they own' do
+        before do
+          ability = Object.new.extend(CanCan::Ability)
+          ability.can :create, Bulkrax::Importer, user_id: token_user.id
+          allow(controller).to receive(:current_ability).and_return(ability)
+        end
+
+        it 'creates their importer' do
+          post :create, params: create_params
+          expect(response).to have_http_status(:created)
+        end
+      end
+
+      context 'when the token user can manage every importer' do
+        before { allow_any_instance_of(Ability).to receive(:can_admin_importers?).and_return(true) }
+
+        it 'lists every importer' do
+          get :index
+          expect(JSON.parse(response.body).map { |importer| importer['id'] }).to contain_exactly(own_importer.id, others_importer.id)
+        end
+
+        it 'gives the importer the owner it names' do
+          post :create, params: create_params.deep_merge(importer: { user_id: other_user.id })
+          expect(Importer.order(:id).last.user_id).to eq(other_user.id)
+        end
+
+        it 'rejects an owner that is not a user' do
+          expect { post :create, params: create_params.deep_merge(importer: { user_id: 0 }) }.not_to change(Importer, :count)
+          expect(response).to have_http_status(:unprocessable_entity)
+        end
+      end
+
+      it 'refuses a token no user is mapped to' do
+        request.headers['Authorization'] = 'Token: unknown'
+        get :index
+        expect(response).to have_http_status(:unauthorized)
+        expect(response.body).not_to include('Own')
+      end
+
+      it 'refuses a token whose email names no user' do
+        allow(Bulkrax).to receive(:api_users).and_return('secret' => 'nobody@example.com')
+        get :index
+        expect(response).to have_http_status(:unauthorized)
+      end
+
+      it 'refuses a token when no API user is configured' do
+        allow(Bulkrax).to receive(:api_users).and_call_original
+        stub_env('BULKRAX_API_TOKEN', 'secret')
+        stub_env('BULKRAX_API_USER_EMAIL', nil)
+        get :index
+        expect(response).to have_http_status(:unauthorized)
+      end
+
+      it 'passes the token and the request to a custom resolver' do
+        resolver = ->(token, request) { token_user if token == 'secret' && request.is_a?(ActionDispatch::Request) }
+        allow(Bulkrax).to receive(:api_user_resolver).and_return(resolver)
+        allow(Bulkrax).to receive(:api_users).and_return({})
+        get :index
+        expect(response).to have_http_status(:ok)
+      end
+
+      context 'when updating an importer' do
+        before do
+          own_importer.update!(admin_set_id: 'admin_set/other',
+                               parser_fields: { 'visibility' => 'restricted', 'import_file_path' => '/data/a.csv' })
+        end
+
+        it 'keeps the saved parser fields the request leaves out' do
+          put :update, params: { id: own_importer.id, importer: { name: 'Renamed', parser_fields: { import_file_path: '/data/b.csv' } },
+                                 commit: 'Update Importer' }
+          expect(own_importer.reload.parser_fields).to include('visibility' => 'restricted', 'import_file_path' => '/data/b.csv')
+        end
+
+        it 'keeps every saved parser field when the request sends none' do
+          put :update, params: { id: own_importer.id, importer: { name: 'Renamed' }, commit: 'Update Importer' }
+          expect(own_importer.reload.parser_fields).to eq('visibility' => 'restricted', 'import_file_path' => '/data/a.csv')
+        end
+
+        it "drops the saved import source's settings when the request sends a new file" do
+          own_importer.update!(parser_fields: own_importer.parser_fields.merge('file_style' => 'Existing Entries', 'entry_statuses' => ['Failed'],
+                                                                               'attachments_zip_path' => '/data/a.zip', 'cloud_file_paths' => ['x']))
+          put :update, params: { id: own_importer.id, importer: { name: 'Renamed', parser_fields: { import_file_path: '/data/b.csv' } },
+                                 commit: 'Update Importer' }
+          expect(own_importer.reload.parser_fields).to eq('visibility' => 'restricted', 'import_file_path' => '/data/b.csv')
+        end
+
+        it "drops the saved import source's settings when the request uploads a new file" do
+          upload = Hyrax::UploadedFile.create(file: fixture_file_upload('./spec/fixtures/csv/ok.csv'), user: token_user)
+          own_importer.update!(parser_fields: own_importer.parser_fields.merge('file_style' => 'Existing Entries', 'attachments_zip_path' => '/data/a.zip'))
+          put :update, params: { id: own_importer.id, importer: { name: 'Renamed' }, uploaded_files: [upload.id], commit: 'Update Importer' }
+          expect(own_importer.reload.parser_fields).not_to include('file_style', 'attachments_zip_path')
+          expect(own_importer.parser_fields['visibility']).to eq('restricted')
+        end
+
+        it 'keeps the saved file when the request reruns entries by status' do
+          put :update, params: { id: own_importer.id, importer: { name: 'Renamed', parser_fields: { file_style: 'Existing Entries', entry_statuses: ['Failed'] } },
+                                 commit: 'Update Importer' }
+          expect(own_importer.reload.parser_fields).to include('import_file_path' => '/data/a.csv', 'file_style' => 'Existing Entries')
+        end
+
+        it 'replaces an admin set the request names that does not exist with the default' do
+          allow(Bulkrax.object_factory).to receive(:find).with('admin_set/missing').and_raise(Bulkrax::ObjectFactoryInterface::ObjectNotFoundError)
+          allow(Bulkrax.object_factory).to receive(:find_or_create_default_admin_set_id).and_return('admin_set/repository-default')
+          put :update, params: { id: own_importer.id, importer: { name: 'Renamed', admin_set_id: 'admin_set/missing' }, commit: 'Update Importer' }
+          expect(own_importer.reload.admin_set_id).to eq('admin_set/repository-default')
+        end
+
+        it "drops the last run's file options when the update starts a run" do
+          allow(Bulkrax::ImporterJob).to receive(:perform_later)
+          own_importer.update!(parser_fields: own_importer.parser_fields.merge('remove_and_rerun' => true, 'replace_files' => true,
+                                                                               'update_files' => true, 'metadata_only' => true))
+          put :update, params: { id: own_importer.id, importer: { name: 'Renamed', parser_fields: { visibility: 'open' } },
+                                 commit: 'Update and Harvest Updated Items' }
+          expect(own_importer.reload.parser_fields).not_to include('remove_and_rerun', 'replace_files', 'update_files', 'metadata_only')
+        end
+
+        it "keeps the last run's file options for scheduled runs when the update starts no run" do
+          own_importer.update!(parser_fields: own_importer.parser_fields.merge('replace_files' => true, 'metadata_only' => true))
+          put :update, params: { id: own_importer.id, importer: { name: 'Renamed' }, commit: 'Update Importer' }
+          expect(own_importer.reload.parser_fields).to include('replace_files' => true, 'metadata_only' => true)
+        end
+
+        it "replaces the saved parser fields when the update switches to another parser" do
+          own_importer.update!(parser_fields: own_importer.parser_fields.merge('file_style' => 'Existing Entries', 'entry_statuses' => ['Failed']))
+          oai_fields = { 'base_url' => 'http://oai.example.com/oai', 'set' => 'all' }
+          put :update, params: { id: own_importer.id, importer: { parser_klass: 'Bulkrax::OaiDcParser', parser_fields: oai_fields }, commit: 'Update Importer' }
+          expect(own_importer.reload.parser_fields).to eq(oai_fields)
+        end
+
+        it "drops the last run's file options when the request sends no parser fields" do
+          allow(Bulkrax::ImporterJob).to receive(:perform_later)
+          own_importer.update!(parser_fields: own_importer.parser_fields.merge('remove_and_rerun' => true))
+          put :update, params: { id: own_importer.id, importer: { name: 'Renamed' }, commit: 'Update and Harvest Updated Items' }
+          expect(own_importer.reload.parser_fields).to eq('visibility' => 'restricted', 'import_file_path' => '/data/a.csv')
+        end
+
+        it 'keeps the saved CSV when the request adds cloud files' do
+          allow(Bulkrax::CloudSourceValidator).to receive(:validate!).and_return(true)
+          allow(Bulkrax::DownloadCloudFileJob).to receive(:perform_later)
+          put :update, params: { id: own_importer.id, importer: { name: 'Renamed' },
+                                 selected_files: { '0' => { url: 'https://example.com/a.pdf', file_name: 'a.pdf' } }, commit: 'Update Importer' }
+          expect(own_importer.reload.parser_fields['import_file_path']).to eq('/data/a.csv')
+        end
+
+        it 'rejects a file sent inside JSON parser fields' do
+          put :update, params: { id: own_importer.id, importer: { name: 'Renamed', parser_fields: { file: 'x.csv' } }, commit: 'Update Importer' }
+          expect(response).to have_http_status(:unprocessable_entity)
+          expect(own_importer.reload.parser_fields['import_file_path']).to eq('/data/a.csv')
+        end
+
+        it 'drops the saved row ids when the request stops creating new records' do
+          own_importer.update!(parser_fields: own_importer.parser_fields.merge('create_new_records' => '1', 'row_ids' => { 'old' => 'new' }))
+          put :update, params: { id: own_importer.id, importer: { name: 'Renamed', parser_fields: { create_new_records: '0' } },
+                                 commit: 'Update Importer' }
+          expect(own_importer.reload.parser_fields).not_to have_key('row_ids')
+        end
+
+        it 'keeps the admin set when the request names none' do
+          put :update, params: { id: own_importer.id, importer: { name: 'Renamed' }, commit: 'Update Importer' }
+          expect(own_importer.reload.admin_set_id).to eq('admin_set/other')
+        end
+      end
+
+      it 'rejects a file sent inside JSON parser fields on create' do
+        expect { post :create, params: create_params.deep_merge(importer: { parser_fields: { file: 'x.csv' } }) }.not_to change(Importer, :count)
+        expect(response).to have_http_status(:unprocessable_entity)
+      end
+
+      it 'rejects a create without importer parameters' do
+        post :create, params: { commit: 'Create' }
+        expect(response).to have_http_status(:unprocessable_entity)
+      end
+
+      it 'reruns the importer when an update sends only a commit' do
+        allow(Bulkrax::ImporterJob).to receive(:perform_later)
+        put :update, params: { id: own_importer.id, commit: 'Update Metadata' }
+        expect(response).to have_http_status(:ok)
+        expect(Bulkrax::ImporterJob).to have_received(:perform_later).with(own_importer.id, false)
+        expect(own_importer.reload.parser_fields).to include('some_attribute' => 'something')
+      end
+
+      it 'rejects an update whose importer parameters are not an object' do
+        put :update, params: { id: own_importer.id, importer: 'Renamed', commit: 'Update Importer' }
+        expect(response).to have_http_status(:unprocessable_entity)
+      end
+
+      it 'creates an OAI importer from the fields the importer form sends' do
+        allow(controller).to receive(:valid_parser_fields?).and_call_original
+        post :create, params: { commit: 'Create', importer: { name: 'Harvest', parser_klass: 'Bulkrax::OaiQualifiedDcParser',
+                                                              parser_fields: { base_url: 'http://oai.example.com/oai', set: 'all', collection_name: 'All' } } }
+        expect(response).to have_http_status(:created)
+        expect(Importer.order(:id).last.parser_fields['base_url']).to eq('http://oai.example.com/oai')
+      end
+
+      it 'rejects a parser the API cannot validate' do
+        allow(controller).to receive(:valid_parser_fields?).and_call_original
+        post :create, params: { commit: 'Create', importer: { name: 'X', parser_klass: 'Bulkrax::XmlParser', parser_fields: { import_file_path: '/data/a.xml' } } }
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.body).to include('Bulkrax::XmlParser not recognised')
+      end
+
+      it 'rejects a parser that is not configured' do
+        allow(controller).to receive(:valid_parser_fields?).and_call_original
+        post :create, params: { commit: 'Create', importer: { name: 'X', parser_klass: 'Bulkrax::VERSION', parser_fields: { import_file_path: '/data/a.csv' } } }
+        expect(response).to have_http_status(:unprocessable_entity)
+      end
+
+      it 'refuses a user who cannot import before looking up the default admin set' do
+        allow_any_instance_of(Ability).to receive(:can_import_works?).and_return(false)
+        expect(Bulkrax.object_factory).not_to receive(:find_or_create_default_admin_set_id)
+        post :create, params: { importer: create_params[:importer].except(:admin_set_id), commit: 'Create' }
+        expect(response).to have_http_status(:forbidden)
+      end
+
+      it 'creates an importer without Hyrax' do
+        allow(Bulkrax).to receive(:hyrax_loaded?).and_return(false)
+        post :create, params: create_params
+        expect(response).to have_http_status(:created)
+      end
+
+      it 'refuses another owner before looking up the default admin set' do
+        expect(Bulkrax.object_factory).not_to receive(:find_or_create_default_admin_set_id)
+        post :create, params: { importer: create_params[:importer].except(:admin_set_id).merge(user_id: other_user.id), commit: 'Create' }
+        expect(response).to have_http_status(:forbidden)
+      end
+
+      it 'explains that a file cannot be sent inside JSON before asking for a path' do
+        allow(controller).to receive(:valid_parser_fields?).and_call_original
+        post :create, params: { commit: 'Create', importer: { name: 'X', parser_klass: 'Bulkrax::CsvParser', parser_fields: { file: 'x.csv' } } }
+        expect(response.body).to include('cannot be sent as JSON')
+      end
+
+      it 'rejects invalid parameters before looking up the default admin set' do
+        expect(Bulkrax.object_factory).not_to receive(:find_or_create_default_admin_set_id)
+        post :create, params: { importer: create_params[:importer].except(:admin_set_id), commit: 'Not a commit' }
+        expect(response).to have_http_status(:unprocessable_entity)
+      end
+
+      it 'requires the BagIt fields of a BagIt importer' do
+        allow(controller).to receive(:valid_parser_fields?).and_call_original
+        post :create, params: { commit: 'Create', importer: { name: 'Bag', parser_klass: 'Bulkrax::BagitParser', parser_fields: { import_file_path: '/data/bag' } } }
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.body).to include('metadata_format')
+      end
+
+      it 'accepts the commit values the importer pages submit' do
+        put :update, params: { id: own_importer.id, importer: { name: 'Renamed' }, commit: 'Update Metadata and Files' }
+        expect(response).to have_http_status(:ok)
+      end
+
+      it "imports files on an importer's first run started by Update and Import" do
+        allow(Bulkrax::ImporterJob).to receive(:perform_later)
+        put :update, params: { id: own_importer.id, importer: { name: 'Renamed' }, commit: 'Update and Import' }
+        expect(own_importer.reload.parser_fields).to include('update_files' => true, 'metadata_only' => false)
+      end
+
+      it 'rejects a commit value the importer does not act on, naming the valid ones' do
+        put :update, params: { id: own_importer.id, importer: { name: 'Renamed' }, commit: 'Update and Re-Import (update metadata only)' }
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.body).to include('Update Metadata and Files')
+      end
+
+      it 'rejects a create commit on an update without running the importer' do
+        allow(Bulkrax::ImporterJob).to receive(:perform_later)
+        put :update, params: { id: own_importer.id, commit: 'Create and Validate' }
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.body).to include('Update Metadata')
+        expect(response.body).not_to include('Create and Validate')
+        expect(Bulkrax::ImporterJob).not_to have_received(:perform_later)
+      end
+
+      it 'rejects an update commit on a create' do
+        expect { post :create, params: create_params.merge(commit: 'Update Metadata') }.not_to change(Importer, :count)
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.body).to include('Create and Import')
+      end
+    end
+
+    describe 'which requests count as API requests' do
+      it 'counts a JSON content type with a charset' do
+        request.headers['Content-Type'] = 'application/json; charset=utf-8'
+        expect(controller.send(:api_request?)).to be true
+      end
+
+      it 'does not count a form submission' do
+        request.headers['Content-Type'] = 'application/x-www-form-urlencoded'
+        expect(controller.send(:api_request?)).to be false
       end
     end
 

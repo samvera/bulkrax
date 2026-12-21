@@ -222,6 +222,11 @@ module Bulkrax
       raise NotImplementedError, "#{self}.#{__method__}"
     end
 
+    # @return [String] the id of the repository's default admin set, creating it if needed
+    def self.find_or_create_default_admin_set_id
+      find_or_create_default_admin_set.id.to_s
+    end
+
     ##
     # @param resource [Object]
     #

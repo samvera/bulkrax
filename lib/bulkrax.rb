@@ -80,6 +80,27 @@ module Bulkrax
     attr_accessor :fill_in_blank_source_identifiers
 
     ##
+    # @param [Hash{String => String}] each API token, mapped to the email of the user it acts as
+    attr_writer :api_users
+
+    # @return [Hash{String => String}] the configured map, or BULKRAX_API_TOKEN mapped to BULKRAX_API_USER_EMAIL
+    def api_users
+      return @api_users if @api_users
+
+      token = ENV['BULKRAX_API_TOKEN']
+      email = ENV['BULKRAX_API_USER_EMAIL']
+      token.present? && email.present? ? { token => email } : {}
+    end
+
+    ##
+    # @param [#call] called with an API request's token and the request, returning the user it acts as or nil
+    attr_writer :api_user_resolver
+
+    def api_user_resolver
+      @api_user_resolver || Bulkrax::TokenUserResolver
+    end
+
+    ##
     # @param [String]
     attr_writer :solr_key_for_member_file_ids
 
@@ -311,6 +332,10 @@ module Bulkrax
 
   def_delegators :@config,
                  :api_definition=,
+                 :api_user_resolver,
+                 :api_user_resolver=,
+                 :api_users,
+                 :api_users=,
                  :bypass_download_cloud_files,
                  :bypass_download_cloud_files=,
                  :bypass_download_cloud_files?,

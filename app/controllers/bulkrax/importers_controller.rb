@@ -19,10 +19,7 @@ module Bulkrax
     def index
       # NOTE: We're paginating this in the browser.
       if api_request?
-        # TODO(#1237): Scope API index by token owner once token-to-user wiring
-        # is in place. Until then, API clients see all importers
-        # to preserve backward-compatibility with existing API consumers.
-        @importers = Importer.order(created_at: :desc).all
+        @importers = Importer.accessible_by(current_ability).order(created_at: :desc)
         json_response('index')
       elsif Bulkrax.hyrax_loaded?
         add_importer_breadcrumbs
@@ -31,12 +28,7 @@ module Bulkrax
 
     def importer_table
       order = table_order.presence || Arel.sql('last_imported_at DESC NULLS LAST')
-      # TODO(#1237): API requests bypass ownership scoping here too.
-      @importers = if api_request?
-                     Importer.all
-                   else
-                     Importer.accessible_by(current_ability)
-                   end
+      @importers = Importer.accessible_by(current_ability)
       @importers = @importers.where(importer_table_search) if importer_table_search.present?
       # Count the filtered relation before applying pagination so the UI receives
       # the total number of matching importers, not just the total number of importers.
@@ -102,11 +94,18 @@ module Bulkrax
     # rubocop:disable Metrics/AbcSize
     def create
       if api_request?
+        authorize! :create, Bulkrax::Importer
         return return_json_response unless valid_create_params?
+        owner = api_importer_owner
+        return json_response('invalid', :unprocessable_entity, '[:importer][:user_id] names no user') unless owner
+        check_admin_set
         # authenticate_and_authorize! doesn't build for API requests; build it here
         @importer ||= Importer.new(importer_params)
+        @importer.user_id = owner.id
+        authorize! :manage, @importer unless owner == current_user
+        authorize! :create, @importer
       end
-      @importer.user_id = current_user.id
+      @importer.user_id = (owner || current_user).id
       uploads = uploaded_files_scope
       file = file_param
       cloud_files = cloud_params
@@ -159,7 +158,7 @@ module Bulkrax
       # Assign the proposed attributes in memory first, so an unsafe cloud
       # selection is rejected before anything is persisted; the rescue
       # below then leaves the importer's persisted attributes untouched.
-      assign_attributes_keeping_row_ids
+      assign_update_attributes(new_file: file.present? || uploads.present?)
       preflight_cloud_files!(cloud_files)
 
       if @importer.save
@@ -269,11 +268,34 @@ module Bulkrax
       params.except(:selected_files)
     end
 
-    # The form does not carry the row ids that an entry re-run later still needs (CsvParser#record_row_ids)
-    def assign_attributes_keeping_row_ids
+    # The form does not carry the row ids that an entry re-run later still needs (CsvParser#record_row_ids).
+    # An API update changes only the parser fields it sends, unless it brings a new file (see #merged_api_parser_fields)
+    # or another parser, whose fields replace the saved ones.
+    def assign_update_attributes(new_file:)
       row_ids = @importer.parser_fields['row_ids']
-      @importer.assign_attributes(importer_params)
+      attributes = api_request? && params[:importer].blank? ? {} : importer_params
+      sent = attributes[:parser_fields]&.to_h
+      new_file ||= sent&.key?('import_file_path')
+      new_parser = attributes[:parser_klass].present? && attributes[:parser_klass] != @importer.parser_klass
+      attributes[:parser_fields] = new_parser ? (sent || {}) : merged_api_parser_fields(sent || {}, new_file) if api_request?
+      @importer.assign_attributes(attributes)
       @importer.parser_fields['row_ids'] = row_ids if row_ids && @importer.parser.create_new_records?
+    end
+
+    # Parser fields that together say where an import reads its records from
+    IMPORT_SOURCE_FIELDS = %w[import_file_path file_style entry_statuses attachments_zip_path cloud_file_paths original_file_paths
+                              partial_import_file_path].freeze
+
+    # Set from the commit of each update that starts a run, and read again by the importer's scheduled runs.
+    # "Update and Harvest Updated Items" clears them without saving, so a run must not inherit them from the saved fields.
+    RUN_OPTION_FIELDS = %w[update_files replace_files remove_and_rerun metadata_only].freeze
+
+    # A new file replaces the saved import source; the request's own source fields still apply
+    def merged_api_parser_fields(sent, new_file)
+      kept = @importer.parser_fields.except('row_ids')
+      kept = kept.except(*RUN_OPTION_FIELDS) unless params[:commit] == 'Update Importer'
+      kept = kept.except(*IMPORT_SOURCE_FIELDS) if new_file
+      kept.merge(sent)
     end
 
     def importable_parser_fields
@@ -388,6 +410,18 @@ module Bulkrax
       end
     end
 
+    # An API-created importer belongs to the token's user, unless a user who could manage the new importer names another owner.
+    # Checked before the default admin set is looked up, and again by create once the admin set is final
+    # @return [User, nil] nil when the named owner is not a user
+    def api_importer_owner
+      requested = params.dig(:importer, :user_id).presence
+      return current_user if requested.nil? || requested.to_s == current_user.id.to_s
+      owner = User.find_by(id: requested)
+      raise CanCan::AccessDenied, 'Not authorized to set the owner of an importer' unless can?(:manage, Bulkrax::Importer.new(importer_params.merge(user_id: owner&.id || requested)))
+
+      owner
+    end
+
     # update methods (for commit deciphering)
     def update_harvest
       # OAI-only - selective re-harvest
@@ -401,7 +435,7 @@ module Bulkrax
         @importer.parser_fields['replace_files'] =
           @importer.parser_fields['remove_and_rerun'] =
             @importer.parser_fields['metadata_only'] = false
-      if params[:commit] == 'Update Metadata and Files'
+      if ['Update Metadata and Files', 'Update and Import'].include?(params[:commit])
         @importer.parser_fields['update_files'] = true
       elsif params[:commit] == ('Update and Replace Files' || 'Update and Re-Harvest All Items')
         @importer.parser_fields['replace_files'] = true

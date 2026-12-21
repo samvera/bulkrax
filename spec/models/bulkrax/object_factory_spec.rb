@@ -11,6 +11,13 @@ module Bulkrax
   RSpec.describe ObjectFactory do
     subject(:object_factory) { build(:object_factory) }
 
+    describe '.find_or_create_default_admin_set_id' do
+      it "returns the id of the repository's default admin set" do
+        allow(Hyrax::AdminSetCreateService).to receive(:find_or_create_default_admin_set).and_return(double(id: Valkyrie::ID.new('6793e5a8')))
+        expect(described_class.find_or_create_default_admin_set_id).to eq('6793e5a8')
+      end
+    end
+
     describe '.search_by_property' do
       let(:collections) do
         [
