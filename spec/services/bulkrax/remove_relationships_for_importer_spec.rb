@@ -13,6 +13,12 @@ RSpec.describe Bulkrax::RemoveRelationshipsForImporter do
     let(:entry) { FactoryBot.create(:bulkrax_entry, importerexporter: importer) }
     let(:importer_run) { FactoryBot.create(:bulkrax_importer_run, importer: importer) }
 
+    it "warns that it will be removed in Bulkrax 11.0" do
+      expect(Deprecation).to receive(:warn).with(described_class, /removed in Bulkrax 11\.0/)
+
+      remover
+    end
+
     it "breaks relationships for the entries associated with the given importer" do
       # rubocop:disable RSpec/VerifiedDoubles
       found = double("The Found Object that looks like a work",
