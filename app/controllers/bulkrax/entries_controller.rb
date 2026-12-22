@@ -51,15 +51,8 @@ module Bulkrax
       item = @entry.importerexporter
       @status = ""
       begin
-        work = @entry.factory&.find
-        if work.present?
-          work.destroy
-          @entry.destroy
-          @status = "Entry and work deleted"
-        else
-          @entry.destroy
-          @status = "Entry deleted"
-        end
+        @status = delete_record_of(@entry) ? "Entry and work deleted" : "Entry deleted"
+        @entry.destroy
       rescue StandardError => e
         @status = "Error: #{e.message}"
       end
@@ -70,6 +63,16 @@ module Bulkrax
     end
 
     protected
+
+    # Deletes the record the way a delete row does: checked against this user, through Hyrax's own delete
+    def delete_record_of(entry)
+      return false unless entry.importerexporter.is_a?(Importer) && entry.factory
+
+      entry.factory.delete(current_user)
+      true
+    rescue ObjectFactoryInterface::ObjectNotFoundError
+      false
+    end
 
     # GET /importers/1/entries/1
     def show_importer

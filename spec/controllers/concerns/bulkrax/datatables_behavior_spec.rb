@@ -127,6 +127,18 @@ RSpec.describe Bulkrax::ImportersController, type: :controller do
       expect(result).to include(importer_entry_path(item, entry))
       expect(result).to include('method="delete"')
     end
+
+    context 'with an exporter entry' do
+      let(:item) { FactoryBot.create(:bulkrax_exporter) }
+
+      it 'has no delete link, since an export does not own the records it lists' do
+        get :index
+        allow(controller).to receive(:can?).and_return(true)
+        result = controller.entry_util_links(entry, item)
+        expect(result).to include(exporter_entry_path(item, entry))
+        expect(result).not_to include('fa-trash')
+      end
+    end
   end
 
   describe '#download_zip' do

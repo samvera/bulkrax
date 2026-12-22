@@ -98,6 +98,40 @@ module Bulkrax
 
       include_examples 'an entry admin'
 
+      context "when the entry's record exists" do
+        let(:entry) { FactoryBot.create(:bulkrax_csv_entry, importerexporter: parent) }
+        let(:factory) { double('factory', delete: true) }
+
+        before do
+          allow(controller).to receive(:current_ability).and_return(ability)
+          allow_any_instance_of(Bulkrax::CsvEntry).to receive(:factory).and_return(factory) # rubocop:disable RSpec/AnyInstance
+        end
+
+        it 'deletes the record as a delete row does, as the user deleting it, and then the entry' do
+          delete :destroy, params: entry_params
+
+          expect(factory).to have_received(:delete).with(admin_user)
+          expect(Bulkrax::Entry.exists?(entry.id)).to be false
+          expect(flash[:notice]).to eq('Entry and work deleted')
+        end
+
+        it "keeps the entry when the record can't be deleted" do
+          allow(factory).to receive(:delete).and_raise(CanCan::AccessDenied.new('not allowed'))
+          delete :destroy, params: entry_params
+
+          expect(Bulkrax::Entry.exists?(entry.id)).to be true
+          expect(flash[:notice]).to eq('Error: not allowed')
+        end
+
+        it 'deletes only the entry when its record is already gone' do
+          allow(factory).to receive(:delete).and_raise(Bulkrax::ObjectFactoryInterface::ObjectNotFoundError)
+          delete :destroy, params: entry_params
+
+          expect(Bulkrax::Entry.exists?(entry.id)).to be false
+          expect(flash[:notice]).to eq('Entry deleted')
+        end
+      end
+
       it "forgets the finished import's deletions before re-running the entry" do
         allow(controller).to receive(:current_ability).and_return(ability)
         expect_any_instance_of(Bulkrax::Importer).to receive(:clear_deleted_identifiers_unless_importing)
@@ -112,6 +146,18 @@ module Bulkrax
       let(:entry_path) { exporter_entry_path(parent, entry) }
 
       include_examples 'an entry admin'
+
+      it 'deletes only the entry, never the record it exported' do
+        entry = FactoryBot.create(:bulkrax_csv_entry, importerexporter: parent)
+        factory = double('factory', delete: true)
+        allow(controller).to receive(:current_ability).and_return(ability)
+        allow_any_instance_of(Bulkrax::CsvEntry).to receive(:factory).and_return(factory) # rubocop:disable RSpec/AnyInstance
+        delete :destroy, params: { exporter_id: parent.to_param, id: entry.to_param }
+
+        expect(factory).not_to have_received(:delete)
+        expect(Bulkrax::Entry.exists?(entry.id)).to be false
+        expect(flash[:notice]).to eq('Entry deleted')
+      end
     end
   end
 end
