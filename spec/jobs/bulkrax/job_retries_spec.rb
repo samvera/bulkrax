@@ -201,5 +201,25 @@ module Bulkrax
         end
       end
     end
+
+    context "when the importer's user may not delete the record" do
+      let(:factory) { instance_double(ObjectFactory, find: nil) }
+
+      before do
+        allow(factory).to receive(:delete).and_raise(Bulkrax::AccessDenied, 'not allowed to destroy rec-1')
+        allow_any_instance_of(Entry).to receive(:factory).and_return(factory)
+      end
+
+      [DeleteWorkJob, DeleteAndImportWorkJob].each do |job_class|
+        describe job_class do
+          it 'counts the record as failed without retrying, since the refusal will not change' do
+            perform_enqueued_jobs { described_class.perform_later(entry, importer_run) }
+
+            expect(factory).to have_received(:delete).once
+            expect(importer_run.reload).to have_attributes(enqueued_records: 1, failed_records: 1)
+          end
+        end
+      end
+    end
   end
 end

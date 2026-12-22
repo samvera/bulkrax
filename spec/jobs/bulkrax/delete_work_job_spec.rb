@@ -19,6 +19,7 @@ module Bulkrax
         work = instance_double("Work")
         allow(work).to receive(:delete).and_return true
         allow(factory).to receive(:find).and_return(work)
+        allow(Ability).to receive(:new).and_return(instance_double(Ability, can?: true))
         allow(entry).to receive(:factory).and_return(factory)
       end
 

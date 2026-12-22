@@ -226,10 +226,11 @@ module Bulkrax
     # @!endgroup Class Method Interface
     ##
 
-    def delete(_user)
+    def delete(deleting_user)
       obj = find
       raise ObjectFactoryInterface::ObjectNotFoundError, "Object not found to delete" unless obj
 
+      authorize_record!(:destroy, obj, deleting_user)
       remove_file_set_from_parent(obj) if klass == Bulkrax.file_model_class
       obj.delete(eradicate: true)
     end
@@ -279,6 +280,7 @@ module Bulkrax
     # This method is heavily inspired by Hyrax's AttachFilesToWorkJob
     def create_file_set(attrs)
       _, work = find_record(attributes[related_parents_parsed_mapping].first, importer_run_id)
+      authorize_record!(:edit, work)
       work_permissions = work.permissions.map(&:to_hash)
       attrs = clean_attrs(attrs)
       file_set_attrs = attrs.slice(*object.attributes.keys)
@@ -322,7 +324,10 @@ module Bulkrax
     def row_parent_to_attach
       parent_reference = Array(attributes[related_parents_parsed_mapping]).first
       work = find_record(parent_reference, importer_run_id).last if parent_reference.present?
-      work if work && needs_attaching?(work)
+      return unless work && needs_attaching?(work)
+
+      authorize_record!(:edit, work)
+      work
     end
 
     def needs_attaching?(work)

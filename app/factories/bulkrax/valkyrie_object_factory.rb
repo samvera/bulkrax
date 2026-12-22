@@ -457,6 +457,7 @@ module Bulkrax
       obj = find
       raise ObjectFactoryInterface::ObjectNotFoundError, "Object not found to delete" unless obj
 
+      authorize_record!(:destroy, obj, user)
       return destroy_file_set(obj, user) if obj.file_set?
       return destroy_with_relations(obj, user) if obj.collection?
 
@@ -509,6 +510,7 @@ module Bulkrax
     def create_file_set(attrs)
       attrs = HashWithIndifferentAccess.new(attrs)
       parent_object = find_record(attributes[related_parents_parsed_mapping].first, importer_run_id).last
+      authorize_record!(:edit, parent_object)
       return create_file_set_through_work(parent_object, attrs) unless self.class.file_set_transaction?
 
       uploaded_files, = prep_fileset_content(attrs)
@@ -804,7 +806,10 @@ module Bulkrax
     def row_parent_to_attach(file_set)
       parent_reference = Array(attributes[related_parents_parsed_mapping]).first
       parent = find_record(parent_reference, importer_run_id).last if parent_reference.present?
-      parent if parent && needs_attaching?(file_set, parent)
+      return unless parent && needs_attaching?(file_set, parent)
+
+      authorize_record!(:edit, parent)
+      parent
     end
 
     # A row that stopped after saving its file set but before attaching it left the file set without its

@@ -297,6 +297,7 @@ module Bulkrax
       end
       let(:importer_run) { FactoryBot.create(:bulkrax_importer_run) }
       before do
+        allow(Ability).to receive(:new).and_return(instance_double(Ability, can?: true))
         stub_request(:head, %r{http://localhost:8986/rest/test.*}).to_return(status: 200, body: "", headers: {})
         stub_request(:get, %r{http://localhost:8986/rest/test.*}).to_return(status: 200, body: "", headers: {})
       end
@@ -500,6 +501,7 @@ module Bulkrax
 
       before do
         skip 'Hyrax 4 has no file set transaction' unless described_class.file_set_transaction?
+        allow(Ability).to receive(:new).and_return(instance_double(Ability, can?: true))
         # Hyrax's lock manager needs Redis
         allow_any_instance_of(Hyrax::LockManager).to receive(:lock).and_yield # rubocop:disable RSpec/AnyInstance
       end
@@ -816,6 +818,32 @@ module Bulkrax
 
           expect(file_set.visibility).to eq 'restricted'
           expect(file_set.embargo).to have_attributes(visibility_after_embargo: 'open')
+        end
+      end
+
+      context "when the importer's user may not edit the work" do
+        let(:ability) { instance_double(Ability) }
+        let(:file_set) do
+          Hyrax.persister.save(resource: Hyrax::FileSet.new(title: ['first'], creator: [user.user_key], depositor: user.user_key))
+        end
+
+        before do
+          allow(Ability).to receive(:new).with(user).and_return(ability)
+          allow(ability).to receive(:can?) { |_action, record| record.id != work.id }
+        end
+
+        it 'creates no file set in it' do
+          expect { import }.to raise_error(Bulkrax::AccessDenied, /edit #{work.id}/)
+          expect(file_sets).to be_empty
+          expect(reloaded(work).member_ids).to be_empty
+        end
+
+        it 'does not attach a file set to it when the row runs again, and leaves the file set as it was' do
+          factory = build_factory('title' => ['changed']).tap { |f| f.instance_variable_set(:@object, file_set) }
+
+          expect { factory.send(:update) }.to raise_error(Bulkrax::AccessDenied, /edit #{work.id}/)
+          expect(reloaded(work).member_ids).to be_empty
+          expect(reloaded(file_set).title).to eq ['first']
         end
       end
 
@@ -1339,8 +1367,10 @@ module Bulkrax
       let(:user) { create(:user) }
       let(:locked_ids) { [] }
 
+      before { allow(Ability).to receive(:new).and_return(instance_double(Ability, can?: true)) }
+
       # on_lock stands in for another job that saves the record just before this delete gets the lock
-      def delete_record(record, on_lock: ->(_id) {})
+      def delete_record(record, on_lock: ->(_id) {}, deleting_user: user)
         factory = described_class.new(attributes: {}, source_identifier_value: 'row-1', work_identifier: :bulkrax_identifier,
                                       work_identifier_search_field: 'bulkrax_identifier_tesim', user: user, klass: record.class)
         allow(factory).to receive(:find).and_return(record)
@@ -1349,7 +1379,7 @@ module Bulkrax
           on_lock.call(id)
           block.call
         end
-        factory.delete(user)
+        factory.delete(deleting_user)
       end
 
       # A copy, since the memory adapter hands out the stored record itself
@@ -1360,6 +1390,35 @@ module Bulkrax
 
       def reloaded(resource)
         Hyrax.query_service.find_by(id: resource.id)
+      end
+
+      context "when the importer's user may not delete the record" do
+        let(:work) { Hyrax.persister.save(resource: WorkResource.new(title: ['kept'])) }
+
+        before do
+          allow(Ability).to receive(:new).with(user).and_return(instance_double(Ability, can?: false))
+        end
+
+        it 'refuses, and the record stays' do
+          expect { delete_record(work) }.to raise_error(Bulkrax::AccessDenied, /destroy #{work.id}/)
+          expect(reloaded(work).title).to eq ['kept']
+          expect(locked_ids).to be_empty
+        end
+      end
+
+      context "when someone other than the importer's user deletes the record" do
+        let(:work) { Hyrax.persister.save(resource: WorkResource.new(title: ['kept'])) }
+        let(:other_user) { create(:user) }
+
+        before do
+          allow(Ability).to receive(:new).with(user).and_return(instance_double(Ability, can?: true))
+          allow(Ability).to receive(:new).with(other_user).and_return(instance_double(Ability, can?: false))
+        end
+
+        it 'checks the user deleting it' do
+          expect { delete_record(work, deleting_user: other_user) }.to raise_error(Bulkrax::AccessDenied, /destroy #{work.id}/)
+          expect(reloaded(work).title).to eq ['kept']
+        end
       end
 
       context "with a file set that is its work's thumbnail" do

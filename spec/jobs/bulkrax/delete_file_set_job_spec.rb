@@ -14,6 +14,7 @@ module Bulkrax
     before do
       # Hyrax's lock manager needs Redis
       allow_any_instance_of(Hyrax::LockManager).to receive(:lock).and_yield # rubocop:disable RSpec/AnyInstance
+      allow(Ability).to receive(:new).and_return(instance_double(Ability, can?: true))
       factory = ValkyrieObjectFactory.new(attributes: {}, source_identifier_value: 'fs-1', work_identifier: :bulkrax_identifier,
                                           work_identifier_search_field: 'bulkrax_identifier_tesim', klass: Hyrax::FileSet)
       allow(factory).to receive(:find).and_return(file_set)

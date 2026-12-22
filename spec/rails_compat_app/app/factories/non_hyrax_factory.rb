@@ -9,6 +9,12 @@ class NonHyraxFactory < Bulkrax::ObjectFactory
     raise Bulkrax::ObjectFactoryInterface::ObjectNotFoundError, e.message
   end
 
+  # An app without Hyrax decides who may change its records. This one lets
+  # anyone, as its Ability lets anyone import.
+  def self.permitted?(_ability, _action, _record)
+    true
+  end
+
   # Stands in for Solr, answering the queries an export makes for works.
   def self.query(query, fq: [], **)
     query = [query, *fq].join(' ')

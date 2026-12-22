@@ -64,6 +64,7 @@ module Bulkrax
       end
 
       before do
+        allow(Ability).to receive(:new).and_return(instance_double(Ability, can?: true))
         allow(file_set).to receive(:parent).and_return(parent)
         allow(factory).to receive(:find).and_return(file_set)
         factory.delete(nil)
@@ -79,6 +80,184 @@ module Bulkrax
       end
     end
 
+    describe "changing records the importer's user may not change" do
+      let(:user) { create(:user) }
+      let(:ability) { instance_double(Ability) }
+      let(:record) { double('record', id: 'record-1') }
+      let(:klass) { double('klass', exist?: false, where: []) }
+      let(:factory) do
+        described_class.new(attributes: {}, source_identifier_value: 'row-1', work_identifier: :source,
+                            work_identifier_search_field: 'source_sim', user: user, klass: klass)
+      end
+
+      before do
+        allow(Ability).to receive(:new).with(user).and_return(ability)
+        allow(ability).to receive(:can?).and_return(false)
+        allow(factory).to receive(:find).and_return(record)
+        allow(factory).to receive(:update)
+        allow(record).to receive(:delete)
+      end
+
+      it "refuses to update a record the user can't edit" do
+        expect { factory.run }.to raise_error(Bulkrax::AccessDenied, /row-1: .* edit record-1/)
+        expect(factory).not_to have_received(:update)
+      end
+
+      it 'updates a record the user can edit' do
+        allow(ability).to receive(:can?).with(:edit, record).and_return(true)
+        factory.run
+        expect(factory).to have_received(:update)
+      end
+
+      it "refuses to delete a record the user can't delete" do
+        expect { factory.delete(user) }.to raise_error(Bulkrax::AccessDenied, /row-1: .* destroy record-1/)
+        expect(record).not_to have_received(:delete)
+      end
+
+      it "checks the user deleting the record, when it is not the importer's" do
+        other_user = create(:user)
+        allow(ability).to receive(:can?).with(:destroy, record).and_return(true)
+        allow(Ability).to receive(:new).with(other_user).and_return(instance_double(Ability, can?: false))
+        expect { factory.delete(other_user) }.to raise_error(Bulkrax::AccessDenied, /destroy record-1/)
+        expect(record).not_to have_received(:delete)
+      end
+
+      it "checks the importer's user when the delete names no user" do
+        allow(ability).to receive(:can?).with(:destroy, record).and_return(true)
+        factory.delete(nil)
+        expect(record).to have_received(:delete)
+      end
+
+      context 'when the row places a work in an admin set or collection' do
+        let(:row) { { admin_set_id: 'as-1', member_of_collections_attributes: { '0' => { id: 'col-1' } } } }
+        let(:factory) do
+          described_class.new(attributes: row, source_identifier_value: 'row-1', work_identifier: :source,
+                              work_identifier_search_field: 'source_sim', user: user, klass: klass)
+        end
+        let(:record) { double('record', id: 'record-1', admin_set_id: 'as-1', member_of_collection_ids: ['col-1']) }
+
+        let(:targets) { Hash.new { |found, id| found[id] = double("admin set or collection #{id}") } }
+
+        before do
+          allow(described_class).to receive(:find_or_nil) { |id| targets[id] }
+          allow(factory).to receive(:create)
+          allow(ability).to receive(:can?).with(:deposit, targets['col-1']).and_return(true)
+        end
+
+        it "refuses to create a work in an admin set the user can't deposit in" do
+          allow(factory).to receive(:find).and_return(nil)
+          expect { factory.run }.to raise_error(Bulkrax::AccessDenied, /row-1: .* deposit in as-1/)
+          expect(factory).not_to have_received(:create)
+        end
+
+        it "refuses to create a work in a collection the user can't deposit in" do
+          allow(factory).to receive(:find).and_return(nil)
+          allow(ability).to receive(:can?).with(:deposit, targets['as-1']).and_return(true)
+          allow(ability).to receive(:can?).with(:deposit, targets['col-1']).and_return(false)
+          expect { factory.run }.to raise_error(Bulkrax::AccessDenied, /deposit in col-1/)
+        end
+
+        it "refuses an admin set that names no record" do
+          allow(factory).to receive(:find).and_return(nil)
+          allow(described_class).to receive(:find_or_nil).with('as-1').and_return(nil)
+          expect { factory.run }.to raise_error(Bulkrax::AccessDenied, /deposit in as-1/)
+        end
+
+        it 'checks deposit on the admin set itself, since Hyku has no deposit rule for an id' do
+          allow(factory).to receive(:find).and_return(nil)
+          allow(ability).to receive(:can?).with(:deposit, targets['as-1']).and_return(true)
+          allow(ability).to receive(:can?).with(:deposit, 'as-1').and_return(false)
+          factory.run
+          expect(factory).to have_received(:create)
+        end
+
+        it 'creates a work where the user can deposit' do
+          allow(factory).to receive(:find).and_return(nil)
+          allow(ability).to receive(:can?).with(:deposit, targets['as-1']).and_return(true)
+          factory.run
+          expect(factory).to have_received(:create)
+        end
+
+        it 'updates a work that stays in an admin set and collection the user can no longer deposit in' do
+          allow(ability).to receive(:can?).with(:edit, record).and_return(true)
+          allow(ability).to receive(:can?).with(:deposit, targets['col-1']).and_return(false)
+          factory.run
+          expect(factory).to have_received(:update)
+        end
+
+        context 'when the row lists members' do
+          let(:row) { { member_ids: ['kept-1', 'other-1'] } }
+          let(:record) { double('record', id: 'record-1', member_ids: ['kept-1']) }
+
+          before { allow(ability).to receive(:can?).with(:edit, record).and_return(true) }
+
+          it "refuses to add a member the user can't edit, before changing the record" do
+            expect { factory.run }.to raise_error(Bulkrax::AccessDenied, /row-1: .* edit other-1/)
+            expect(factory).not_to have_received(:update)
+            expect(ability).not_to have_received(:can?).with(:edit, targets['kept-1'])
+          end
+
+          it 'adds a member the user can edit, asking about the member itself' do
+            allow(ability).to receive(:can?).with(:edit, targets['other-1']).and_return(true)
+            factory.run
+            expect(factory).to have_received(:update)
+          end
+        end
+
+        context 'with a collection row' do
+          let(:klass) { Bulkrax.collection_model_class }
+
+          it "checks only the collections it joins, since collections have no admin set" do
+            allow(factory).to receive(:find).and_return(nil)
+            factory.run
+            expect(ability).not_to have_received(:can?).with(:deposit, targets['as-1'])
+            expect(ability).to have_received(:can?).with(:deposit, targets['col-1'])
+            expect(factory).to have_received(:create)
+          end
+        end
+
+        context 'when the row names another admin set' do
+          let(:row) { { admin_set_id: 'as-2' } }
+
+          it "refuses to move a work to an admin set the user can't deposit in" do
+            allow(ability).to receive(:can?).with(:edit, record).and_return(true)
+            expect { factory.run }.to raise_error(Bulkrax::AccessDenied, /deposit in as-2/)
+            expect(factory).not_to have_received(:update)
+          end
+        end
+      end
+
+      context 'with a file set row' do
+        let(:work) { double('work', id: 'work-1') }
+        let(:file_set) { double('file set', id: 'fs-id', attributes: {}, in_works: [], changed?: false, save!: true) }
+        let(:actor) { instance_double(Hyrax::Actors::FileSetActor, update_metadata: true, attach_to_work: true) }
+        let(:factory) do
+          described_class.new(attributes: { 'parents' => ['work-1'] }, source_identifier_value: 'row-1', work_identifier: :source,
+                              work_identifier_search_field: 'source_sim', related_parents_parsed_mapping: 'parents', user: user,
+                              klass: Bulkrax.file_model_class)
+        end
+
+        before do
+          factory.instance_variable_set(:@object, file_set)
+          allow(factory).to receive(:find_record).with('work-1', anything).and_return([nil, work])
+          allow(Hyrax::Actors::FileSetActor).to receive(:new).and_return(actor)
+          allow(ability).to receive(:can?).with(:edit, file_set).and_return(true)
+        end
+
+        it "refuses to attach the file set to a work the user can't edit, before changing the file set" do
+          expect { factory.send(:update_file_set, {}) }.to raise_error(Bulkrax::AccessDenied, /edit work-1/)
+          expect(actor).not_to have_received(:update_metadata)
+          expect(actor).not_to have_received(:attach_to_work)
+        end
+
+        it "refuses to create a file set in a work the user can't edit" do
+          allow(work).to receive(:permissions).and_return([])
+          expect { factory.send(:create_file_set, {}) }.to raise_error(Bulkrax::AccessDenied, /edit work-1/)
+          expect(Hyrax::Actors::FileSetActor).not_to have_received(:new)
+        end
+      end
+    end
+
     describe '#update_file_set' do
       let(:work) { double('work', id: 'work-1') }
       let(:holders) { [] }
@@ -91,6 +270,7 @@ module Bulkrax
       end
 
       before do
+        allow(Ability).to receive(:new).and_return(instance_double(Ability, can?: true))
         factory.instance_variable_set(:@object, file_set)
         allow(factory).to receive(:find_record).with('work-1', anything).and_return([nil, work])
         allow(Hyrax::Actors::FileSetActor).to receive(:new).and_return(actor)
@@ -192,6 +372,21 @@ module Bulkrax
 
         expect(described_class.add_child_to_parent_work(parent: parent, child: child)).to eq parent
         expect(parent.ordered_members).to eq [child]
+      end
+    end
+
+    describe '.permitted?' do
+      let(:ability) { instance_double(Ability) }
+      let(:record) { double('record', id: 'rec-1') }
+
+      it 'lets an unavailable search index through, so the import retries instead of refusing' do
+        allow(ability).to receive(:can?).and_raise(RSolr::Error::Http.new({ uri: URI('http://solr.example/select') }, { status: 503, body: +'' }))
+        expect { described_class.permitted?(ability, :edit, record) }.to raise_error(RSolr::Error::Http)
+      end
+
+      it "refuses a record whose permissions can't be checked, such as one missing from the index" do
+        allow(ability).to receive(:can?).and_raise(StandardError, 'no Solr document')
+        expect(described_class.permitted?(ability, :edit, record)).to be false
       end
     end
 
