@@ -143,6 +143,25 @@ RSpec.describe Bulkrax::CsvParser do
       end
     end
 
+    context "with an admin set the user can't deposit in" do
+      let(:csv_content) do
+        <<~CSV
+          source_identifier,title,creator,model
+          work1,Test Work 1,Author 1,GenericWork
+        CSV
+      end
+
+      it 'blocks the rows that would be deposited there' do
+        ability = double('ability')
+        admin_set = double('admin set')
+        allow(Bulkrax.object_factory).to receive(:find_or_nil).with('as-1').and_return(admin_set)
+        allow(ability).to receive(:can?).with(:deposit, admin_set).and_return(false)
+        result = described_class.validate_csv(csv_file: csv_file, admin_set_id: 'as-1', ability: ability)
+        expect(result[:isValid]).to be false
+        expect(result[:rowErrors]).to include(a_hash_including(row: 2, category: 'admin_set_not_depositable', value: 'as-1'))
+      end
+    end
+
     context 'with a sheet that only deletes' do
       let(:csv_content) do
         <<~CSV

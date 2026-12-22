@@ -587,6 +587,7 @@ Bulkrax.csv_row_validators
 #   Bulkrax::CsvRow::ControlledVocabulary,
 #   Bulkrax::CsvRow::FileReference,
 #   Bulkrax::CsvRow::DeleteRecord,
+#   Bulkrax::CsvRow::RecordPermission,
 #   Bulkrax::CsvRow::Visibility,
 #   Bulkrax::CsvRow::FileSetFiles,
 #   Bulkrax::CsvRow::TrueFalseValues

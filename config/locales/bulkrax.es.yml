@@ -77,6 +77,7 @@ es:
       upload_corrected_entries: 'Subir entradas corregidas: %{name}'
       upload_corrected_entries_action: Subir entradas corregidas
     importer:
+      admin_set_not_depositable: No puede depositar obras en este conjunto de administración.
       bagit:
         bags_to_import: 'Bolsa o Bolsas para Importar:'
         file_style:
@@ -430,6 +431,13 @@ es:
           passed: Validación aprobada
           passed_warnings: Validación aprobada con advertencias
           recognized_fields: 'Campos reconocidos: %{fields}'
+          record_permission_validator:
+            delete:
+              message: "'%{value}' coincide con un registro que no puede eliminar, por lo que esta fila no puede eliminarlo."
+              suggestion: Quite esta fila o pida a alguien que pueda eliminar el registro que la importe.
+            update:
+              message: "'%{value}' coincide con un registro que no puede editar, por lo que esta fila no puede actualizarlo."
+              suggestion: Quite esta fila o pida a alguien que pueda editar el registro que la importe.
           files_referenced_no_zip_notice:
             message: "El CSV hace referencia a archivos, pero no se cargó ningún ZIP."
             suggestion: "Cargue un ZIP con los archivos referenciados o asegúrese de que estén disponibles en el servidor en el momento de la importación."

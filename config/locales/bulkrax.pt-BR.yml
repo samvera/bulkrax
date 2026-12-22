@@ -77,6 +77,7 @@ pt-BR:
       upload_corrected_entries: 'Enviar entradas corrigidas: %{name}'
       upload_corrected_entries_action: Enviar entradas corrigidas
     importer:
+      admin_set_not_depositable: Você não pode depositar obras neste conjunto de administrador.
       bagit:
         bags_to_import: 'Mala ou malas para importar:'
         file_style:
@@ -430,6 +431,13 @@ pt-BR:
           passed: Validação aprovada
           passed_warnings: Validação aprovada com advertências.
           recognized_fields: 'Campos reconhecidos: %{fields}'
+          record_permission_validator:
+            delete:
+              message: "'%{value}' corresponde a um registro que você não pode excluir, então esta linha não pode excluí-lo."
+              suggestion: Remova esta linha ou peça a alguém que possa excluir o registro para importá-la.
+            update:
+              message: "'%{value}' corresponde a um registro que você não pode editar, então esta linha não pode atualizá-lo."
+              suggestion: Remova esta linha ou peça a alguém que possa editar o registro para importá-la.
           files_referenced_no_zip_notice:
             message: "O CSV faz referência a arquivos, mas nenhum ZIP foi enviado."
             suggestion: "Envie um ZIP com os arquivos referenciados ou certifique-se de que eles estejam acessíveis no servidor no momento da importação."

@@ -77,6 +77,7 @@ it:
       upload_corrected_entries: 'Carica voci corrette: %{name}'
       upload_corrected_entries_action: Carica voci corrette
     importer:
+      admin_set_not_depositable: Non puoi depositare opere in questo set di amministrazione.
       bagit:
         bags_to_import: 'Borsa o borse da importare:'
         file_style:
@@ -430,6 +431,13 @@ it:
           passed: Validazione superata
           passed_warnings: Validazione superata con avvisi
           recognized_fields: 'Campi riconosciuti: %{fields}'
+          record_permission_validator:
+            delete:
+              message: "'%{value}' corrisponde a un record che non puoi eliminare, quindi questa riga non può eliminarlo."
+              suggestion: Rimuovi questa riga oppure chiedi a chi può eliminare il record di importarla.
+            update:
+              message: "'%{value}' corrisponde a un record che non puoi modificare, quindi questa riga non può aggiornarlo."
+              suggestion: Rimuovi questa riga oppure chiedi a chi può modificare il record di importarla.
           files_referenced_no_zip_notice:
             message: "Il CSV fa riferimento a dei file, ma non è stato caricato alcuno ZIP."
             suggestion: "Carica uno ZIP con i file referenziati oppure assicurati che siano accessibili sul server al momento dell'importazione."

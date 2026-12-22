@@ -77,6 +77,7 @@ de:
       upload_corrected_entries: 'Korrigierte Einträge hochgeladen: %{name}'
       upload_corrected_entries_action: Korrigierte Einträge hochladen
     importer:
+      admin_set_not_depositable: Sie können in diesem Admin-Set keine Werke hinterlegen.
       bagit:
         bags_to_import: 'Zu importierender Beutel oder Beutel:'
         file_style:
@@ -430,6 +431,13 @@ de:
           passed: Validierung erfolgreich
           passed_warnings: Validierung mit Warnungen bestanden
           recognized_fields: 'Erkannte Felder: %{fields}'
+          record_permission_validator:
+            delete:
+              message: "'%{value}' entspricht einem Datensatz, den Sie nicht löschen dürfen, daher kann diese Zeile ihn nicht löschen."
+              suggestion: Entfernen Sie diese Zeile oder bitten Sie jemanden, der den Datensatz löschen darf, sie zu importieren.
+            update:
+              message: "'%{value}' entspricht einem Datensatz, den Sie nicht bearbeiten dürfen, daher kann diese Zeile ihn nicht aktualisieren."
+              suggestion: Entfernen Sie diese Zeile oder bitten Sie jemanden, der den Datensatz bearbeiten darf, sie zu importieren.
           files_referenced_no_zip_notice:
             message: "In der CSV-Datei werden Dateien referenziert, aber es wurde kein ZIP-Archiv hochgeladen."
             suggestion: "Laden Sie ein ZIP-Archiv mit den referenzierten Dateien hoch oder stellen Sie sicher, dass sie beim Import auf dem Server verfügbar sind."
