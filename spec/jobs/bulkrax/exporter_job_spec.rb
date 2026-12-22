@@ -32,6 +32,38 @@ module Bulkrax
         end
       end
 
+      context "when the exporter's owner may no longer export" do
+        before do
+          allow(exporter).to receive(:exporter_runs).and_call_original
+          allow(Ability).to receive(:new).and_return(instance_double(Ability, can_export_works?: false, can_admin_exporters?: false))
+          allow(exporter).to receive(:export)
+          allow(exporter).to receive(:write)
+        end
+
+        it 'exports nothing and fails the run' do
+          expect { described_class.perform_now(exporter.id) }.to change { exporter.exporter_runs.count }.by(1)
+
+          expect(exporter).not_to have_received(:export)
+          expect(exporter).not_to have_received(:write)
+          expect(exporter.reload.status).to eq('Failed')
+          expect(exporter.current_status.error_message).to eq("The exporter's owner is no longer allowed to export, so this run did not start.")
+        end
+      end
+
+      context "when the exporter's owner administers exporters, though the app does not let them export works" do
+        before do
+          allow(Ability).to receive(:new).and_return(instance_double(Ability, can_export_works?: false, can_admin_exporters?: true))
+          allow(exporter).to receive(:export)
+          allow(exporter).to receive(:write)
+        end
+
+        it 'runs the export, as the owner may still create exporters' do
+          described_class.perform_now(exporter.id)
+
+          expect(exporter).to have_received(:export)
+        end
+      end
+
       context 'failed export' do
         it 'handles export failures gracefully' do
           allow(exporter).to receive(:export).and_raise(StandardError, 'Export failed')

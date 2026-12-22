@@ -58,6 +58,7 @@ zh:
           needs_repair: 需要修复
           unapproved: 未批准
         worktype: 工作类型
+      owner_cannot_export: 导出程序的所有者已不再有权导出，因此本次运行未启动。
       prompts:
         export_from: 请选择导出源
         export_type: 请选择导出类型
@@ -184,6 +185,7 @@ zh:
           institution: 机构
           private: 私人的
           public: 民众
+      owner_cannot_import: 导入程序的所有者已不再有权导入，因此本次运行未启动。
       upload_corrected_entries:
         click_here: 点击这里
         csv_only: 仅允许上传CSV文件。

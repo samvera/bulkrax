@@ -41,6 +41,39 @@ module Bulkrax
       end
     end
 
+    context "when the importer's owner may no longer import" do
+      before do
+        allow(Ability).to receive(:new).and_return(instance_double(Ability, can_import_works?: false, can_admin_importers?: false))
+        allow(importer).to receive(:import_objects)
+        allow(importer).to receive(:schedulable?).and_return(true)
+        allow(described_class).to receive(:set)
+      end
+
+      it 'imports nothing, fails the run, and schedules no other' do
+        expect { importer_job.perform(importer.id, true) }.to change { importer.importer_runs.count }.by(1)
+
+        expect(importer).not_to have_received(:import_objects)
+        expect(described_class).not_to have_received(:set)
+        expect(importer.reload.status).to eq('Failed')
+        expect(importer.current_status.error_message).to eq("The importer's owner is no longer allowed to import, so this run did not start.")
+      end
+    end
+
+    context "when the importer's owner administers importers, though the app does not let them import works" do
+      before do
+        allow(Ability).to receive(:new).and_return(instance_double(Ability, can_import_works?: false, can_admin_importers?: true))
+        allow(parser).to receive(:collections).and_return(response)
+        allow(parser.collections).to receive(:count).and_return(collections_count)
+        allow(importer).to receive(:import_objects)
+      end
+
+      it 'runs the import, as the owner may still create importers' do
+        importer_job.perform(importer.id)
+
+        expect(importer).to have_received(:import_objects)
+      end
+    end
+
     describe 'failed job' do
       let(:importer) { FactoryBot.create(:bulkrax_importer_csv_bad) }
 

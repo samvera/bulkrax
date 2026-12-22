@@ -58,6 +58,7 @@ en:
           needs_repair: Needs Repair
           unapproved: Unapproved
         worktype: Work Type
+      owner_cannot_export: The exporter's owner is no longer allowed to export, so this run did not start.
       prompts:
         export_from: Please select an export source
         export_type: Please select an export type
@@ -188,6 +189,7 @@ en:
           institution: Institution
           private: Private
           public: Public
+      owner_cannot_import: The importer's owner is no longer allowed to import, so this run did not start.
       upload_corrected_entries:
         click_here: click here
         csv_only: Only CSV files are allowed.

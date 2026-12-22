@@ -7,6 +7,7 @@ module Bulkrax
     def perform(importer_id, only_updates_since_last_import = false, corrected_entries: false)
       importer = Importer.find(importer_id)
       return schedule(importer, Time.zone.now + 3.minutes, 'Rescheduling: cloud files are not ready yet', corrected_entries: corrected_entries) unless all_files_completed?(importer)
+      return refuse_run(importer) unless owner_may_import?(importer)
 
       # Set before #current_run, which reads the CSV to count the run's entries
       importer.only_updates = only_updates_since_last_import || false
@@ -24,6 +25,16 @@ module Bulkrax
     end
 
     private
+
+    # A run, queued or scheduled, acts for the importer's owner, who may have lost the right to import since
+    def owner_may_import?(importer)
+      ability = ::Ability.new(importer.user || Bulkrax.fallback_user_for_importer_exporter_processing)
+      ability.can_import_works? || ability.can_admin_importers?
+    end
+
+    def refuse_run(importer)
+      importer.set_status_info(AccessDenied.new(I18n.t('bulkrax.importer.owner_cannot_import')), importer.importer_runs.create!)
+    end
 
     def import(importer)
       return unless importer.valid_import?

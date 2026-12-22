@@ -58,6 +58,7 @@ pt-BR:
           needs_repair: Precisa de reparo
           unapproved: Não aprovado
         worktype: Tipo de trabalho
+      owner_cannot_export: O proprietário do exportador não tem mais permissão para exportar, então esta execução não foi iniciada.
       prompts:
         export_from: Por favor, selecione uma fonte de exportação.
         export_type: Por favor, selecione um tipo de exportação.
@@ -188,6 +189,7 @@ pt-BR:
           institution: Instituição
           private: Privado
           public: Público
+      owner_cannot_import: O proprietário do importador não tem mais permissão para importar, então esta execução não foi iniciada.
       upload_corrected_entries:
         click_here: Clique aqui
         csv_only: Somente arquivos CSV são permitidos.
