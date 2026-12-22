@@ -232,7 +232,8 @@ module Bulkrax
 
       authorize_record!(:destroy, obj, deleting_user)
       remove_file_set_from_parent(obj) if klass == Bulkrax.file_model_class
-      obj.delete(eradicate: true)
+      return if obj.destroy(eradicate: true)
+      raise StandardError, "#{source_identifier_value}: #{obj.errors.full_messages.to_sentence.presence || 'not deleted'}"
     end
 
     private

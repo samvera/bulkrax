@@ -55,7 +55,7 @@ module Bulkrax
     end
 
     describe '#delete' do
-      let(:file_set) { double('file set', delete: true) }
+      let(:file_set) { double('file set', destroy: true) }
       let(:other_file_set) { double('other file set') }
       let(:parent) { double('parent', ordered_members: [file_set, other_file_set], 'ordered_members=': nil, save: true) }
       let(:factory) do
@@ -75,8 +75,25 @@ module Bulkrax
         expect(parent).to have_received(:save)
       end
 
-      it 'deletes the file set' do
-        expect(file_set).to have_received(:delete).with(eradicate: true)
+      it "destroys the file set, running Hyrax's cleanup, and frees its id for a later import" do
+        expect(file_set).to have_received(:destroy).with(eradicate: true)
+      end
+    end
+
+    describe '#delete of a record whose destroy callbacks refuse it' do
+      let(:admin_set) { double('admin set', destroy: false, errors: double(full_messages: ['Administrative set cannot be deleted as it is not empty'])) }
+      let(:factory) do
+        described_class.new(attributes: {}, source_identifier_value: 'set-1', work_identifier: :source,
+                            work_identifier_search_field: 'source_sim', klass: AdminSet)
+      end
+
+      before do
+        allow(Ability).to receive(:new).and_return(instance_double(Ability, can?: true))
+        allow(factory).to receive(:find).and_return(admin_set)
+      end
+
+      it 'fails with the reason instead of reporting the record deleted' do
+        expect { factory.delete(nil) }.to raise_error(StandardError, 'set-1: Administrative set cannot be deleted as it is not empty')
       end
     end
 
@@ -95,7 +112,7 @@ module Bulkrax
         allow(ability).to receive(:can?).and_return(false)
         allow(factory).to receive(:find).and_return(record)
         allow(factory).to receive(:update)
-        allow(record).to receive(:delete)
+        allow(record).to receive(:destroy).and_return(true)
       end
 
       it "refuses to update a record the user can't edit" do
@@ -111,7 +128,7 @@ module Bulkrax
 
       it "refuses to delete a record the user can't delete" do
         expect { factory.delete(user) }.to raise_error(Bulkrax::AccessDenied, /row-1: .* destroy record-1/)
-        expect(record).not_to have_received(:delete)
+        expect(record).not_to have_received(:destroy)
       end
 
       it "checks the user deleting the record, when it is not the importer's" do
@@ -119,13 +136,13 @@ module Bulkrax
         allow(ability).to receive(:can?).with(:destroy, record).and_return(true)
         allow(Ability).to receive(:new).with(other_user).and_return(instance_double(Ability, can?: false))
         expect { factory.delete(other_user) }.to raise_error(Bulkrax::AccessDenied, /destroy record-1/)
-        expect(record).not_to have_received(:delete)
+        expect(record).not_to have_received(:destroy)
       end
 
       it "checks the importer's user when the delete names no user" do
         allow(ability).to receive(:can?).with(:destroy, record).and_return(true)
         factory.delete(nil)
-        expect(record).to have_received(:delete)
+        expect(record).to have_received(:destroy)
       end
 
       context 'when the row places a work in an admin set or collection' do
