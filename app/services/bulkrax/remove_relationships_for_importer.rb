@@ -7,6 +7,8 @@ module Bulkrax
   #
   # tl;dr - Caution this will break things!
   class RemoveRelationshipsForImporter
+    extend Deprecation
+
     # @api public
     #
     # Remove the relationships of the works and collections for all of the Bulkrax::Entry records
@@ -15,6 +17,7 @@ module Bulkrax
     # @param importer [Bulkrax::Importer]
     # @param with_progress_bar [Boolean]
     def self.break_relationships_for!(importer:, with_progress_bar: false)
+      Deprecation.warn(self, 'RemoveRelationshipsForImporter is deprecated and will be removed in Bulkrax 11.0.')
       entries = importer.entries.select(&:succeeded?)
       progress_bar = build_progress_bar_for(with_progress_bar: with_progress_bar, entries: entries)
       new(progress_bar: progress_bar, entries: entries).break_relationships!
