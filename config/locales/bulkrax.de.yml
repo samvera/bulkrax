@@ -434,6 +434,11 @@ de:
           passed_warnings: Validierung mit Warnungen bestanden
           recognized_fields: 'Erkannte Felder: %{fields}'
           record_permission_validator:
+            relationship:
+              deposit: "Sie dürfen '%{value}' keine Datensätze hinzufügen, daher kann diese Zeile nicht damit verknüpft werden."
+              edit: "Sie dürfen '%{value}' nicht bearbeiten, daher kann diese Zeile nicht damit verknüpft werden."
+              read: "Sie dürfen '%{value}' nicht ansehen, daher kann diese Zeile es keiner Sammlung hinzufügen."
+              suggestion: "Entfernen Sie den Verweis oder bitten Sie jemanden, der beide Datensätze ändern darf, diese Zeile zu importieren."
             delete:
               message: "'%{value}' entspricht einem Datensatz, den Sie nicht löschen dürfen, daher kann diese Zeile ihn nicht löschen."
               suggestion: Entfernen Sie diese Zeile oder bitten Sie jemanden, der den Datensatz löschen darf, sie zu importieren.

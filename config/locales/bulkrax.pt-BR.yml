@@ -434,6 +434,11 @@ pt-BR:
           passed_warnings: Validação aprovada com advertências.
           recognized_fields: 'Campos reconhecidos: %{fields}'
           record_permission_validator:
+            relationship:
+              deposit: "Você não pode adicionar registros a '%{value}', então esta linha não pode ser relacionada a ele."
+              edit: "Você não pode editar '%{value}', então esta linha não pode ser relacionada a ele."
+              read: "Você não pode visualizar '%{value}', então esta linha não pode adicioná-lo a uma coleção."
+              suggestion: "Remova a referência ou peça a alguém que possa alterar os dois registros para importar esta linha."
             delete:
               message: "'%{value}' corresponde a um registro que você não pode excluir, então esta linha não pode excluí-lo."
               suggestion: Remova esta linha ou peça a alguém que possa excluir o registro para importá-la.

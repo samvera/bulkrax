@@ -392,6 +392,63 @@ module Bulkrax
       end
     end
 
+    describe '.authorize_membership!' do
+      let(:ability) { instance_double(Ability) }
+      let(:work) { double('work', id: 'work-1', collection?: false) }
+      let(:parent_work) { double('parent work', id: 'work-0', collection?: false) }
+      let(:collection) { double('collection', id: 'col-1', collection?: true) }
+
+      before { allow(ability).to receive(:can?).and_return(false) }
+
+      def add(parent)
+        described_class.authorize_membership!(ability, parent: parent, child: work)
+      end
+
+      it 'lets a user who may deposit in a collection add a record they can only read, as Hyrax does' do
+        allow(ability).to receive(:can?).with(:deposit, collection).and_return(true)
+        allow(ability).to receive(:can?).with(:read, work).and_return(true)
+        expect { add(collection) }.not_to raise_error
+      end
+
+      it "refuses to add to a collection the user can't deposit in, even one they can edit" do
+        allow(ability).to receive(:can?).with(:edit, collection).and_return(true)
+        allow(ability).to receive(:can?).with(:read, work).and_return(true)
+        expect { add(collection) }.to raise_error(Bulkrax::AccessDenied, /deposit col-1/)
+      end
+
+      it "refuses to add a record the user can't read to a collection" do
+        allow(ability).to receive(:can?).with(:deposit, collection).and_return(true)
+        expect { add(collection) }.to raise_error(Bulkrax::AccessDenied, /read work-1/)
+      end
+
+      it 'needs edit access to the work going into another' do
+        allow(ability).to receive(:can?).with(:edit, parent_work).and_return(true)
+        allow(ability).to receive(:can?).with(:read, work).and_return(true)
+        expect { add(parent_work) }.to raise_error(Bulkrax::AccessDenied, /edit work-1/)
+      end
+
+      it 'needs edit access to the work taking another in' do
+        allow(ability).to receive(:can?).with(:edit, work).and_return(true)
+        expect { add(parent_work) }.to raise_error(Bulkrax::AccessDenied, /edit work-0/)
+      end
+    end
+
+    describe '.member_of?' do
+      let(:work) { double('work', id: 'work-1', collection?: false, member_of_collection_ids: [Valkyrie::ID.new('col-1')]) }
+      let(:parent_work) { double('parent work', id: 'work-0', collection?: false, member_ids: [Valkyrie::ID.new('work-1')]) }
+      let(:other_work) { double('other work', id: 'work-2', collection?: false, member_ids: []) }
+
+      it "reads a collection's members from the record joining it" do
+        expect(described_class.member_of?(parent: double('collection', id: 'col-1', collection?: true), child: work)).to be true
+        expect(described_class.member_of?(parent: double('collection', id: 'col-2', collection?: true), child: work)).to be false
+      end
+
+      it "reads a work's members from the parent work" do
+        expect(described_class.member_of?(parent: parent_work, child: work)).to be true
+        expect(described_class.member_of?(parent: other_work, child: work)).to be false
+      end
+    end
+
     describe '.permitted?' do
       let(:ability) { instance_double(Ability) }
       let(:record) { double('record', id: 'rec-1') }

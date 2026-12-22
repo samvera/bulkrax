@@ -430,6 +430,11 @@ zh:
           passed_warnings: 验证通过，但存在警告
           recognized_fields: 已识别字段：%{fields}
           record_permission_validator:
+            relationship:
+              deposit: "您无法向 '%{value}' 添加记录，因此此行无法与其关联。"
+              edit: "您无法编辑 '%{value}'，因此此行无法与其关联。"
+              read: "您无法查看 '%{value}'，因此此行无法将其添加到集合中。"
+              suggestion: "请移除该引用，或请有权更改这两条记录的人导入此行。"
             delete:
               message: "'%{value}' 匹配一条您无法删除的记录，因此此行无法删除它。"
               suggestion: 请移除此行，或请有权删除该记录的人导入此行。

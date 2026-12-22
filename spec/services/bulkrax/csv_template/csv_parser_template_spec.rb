@@ -162,6 +162,45 @@ RSpec.describe Bulkrax::CsvParser do
       end
     end
 
+    context "with a parent collection the user can't deposit in" do
+      let(:csv_content) do
+        <<~CSV
+          source_identifier,title,creator,model,parents
+          work1,Test Work 1,Author 1,GenericWork,col-1
+        CSV
+      end
+
+      it 'blocks the row that would join it' do
+        ability = double('ability', can?: true)
+        collection = double('collection', id: 'col-1', collection?: true)
+        allow(Bulkrax.object_factory).to receive(:find_or_nil).and_call_original
+        allow(Bulkrax.object_factory).to receive(:find_or_nil).with('col-1').and_return(collection)
+        allow(ability).to receive(:can?).with(:deposit, collection).and_return(false)
+        result = described_class.validate_csv(csv_file: csv_file, ability: ability)
+        expect(result[:isValid]).to be false
+        expect(result[:rowErrors]).to include(a_hash_including(row: 2, category: 'relationship_not_permitted', column: 'parents', value: 'col-1'))
+      end
+
+      context 'when every row names it' do
+        let(:csv_content) do
+          <<~CSV
+            source_identifier,title,creator,model,parents
+            work1,Test Work 1,Author 1,GenericWork,col-1
+            work2,Test Work 2,Author 2,GenericWork,col-1
+            work3,Test Work 3,Author 3,GenericWork,col-1
+          CSV
+        end
+
+        it 'looks the collection up once for the reference checks and once for the permission check' do
+          collection = double('collection', id: 'col-1', collection?: true)
+          allow(Bulkrax.object_factory).to receive(:find_or_nil).and_call_original
+          allow(Bulkrax.object_factory).to receive(:find_or_nil).with('col-1').and_return(collection)
+          described_class.validate_csv(csv_file: csv_file, ability: double('ability', can?: true))
+          expect(Bulkrax.object_factory).to have_received(:find_or_nil).with('col-1').twice
+        end
+      end
+    end
+
     context 'with a sheet that only deletes' do
       let(:csv_content) do
         <<~CSV

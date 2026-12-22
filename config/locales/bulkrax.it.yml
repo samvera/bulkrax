@@ -434,6 +434,11 @@ it:
           passed_warnings: Validazione superata con avvisi
           recognized_fields: 'Campi riconosciuti: %{fields}'
           record_permission_validator:
+            relationship:
+              deposit: "Non puoi aggiungere record a '%{value}', quindi questa riga non può esservi collegata."
+              edit: "Non puoi modificare '%{value}', quindi questa riga non può esservi collegata."
+              read: "Non puoi visualizzare '%{value}', quindi questa riga non può aggiungerlo a una collezione."
+              suggestion: "Rimuovi il riferimento oppure chiedi a chi può modificare entrambi i record di importare questa riga."
             delete:
               message: "'%{value}' corrisponde a un record che non puoi eliminare, quindi questa riga non può eliminarlo."
               suggestion: Rimuovi questa riga oppure chiedi a chi può eliminare il record di importarla.

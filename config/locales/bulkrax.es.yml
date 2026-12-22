@@ -434,6 +434,11 @@ es:
           passed_warnings: Validación aprobada con advertencias
           recognized_fields: 'Campos reconocidos: %{fields}'
           record_permission_validator:
+            relationship:
+              deposit: "No puede agregar registros a '%{value}', por lo que esta fila no puede relacionarse con él."
+              edit: "No puede editar '%{value}', por lo que esta fila no puede relacionarse con él."
+              read: "No puede ver '%{value}', por lo que esta fila no puede agregarlo a una colección."
+              suggestion: "Quite la referencia o pida a alguien que pueda modificar ambos registros que importe esta fila."
             delete:
               message: "'%{value}' coincide con un registro que no puede eliminar, por lo que esta fila no puede eliminarlo."
               suggestion: Quite esta fila o pida a alguien que pueda eliminar el registro que la importe.

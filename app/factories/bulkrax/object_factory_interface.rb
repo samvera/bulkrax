@@ -507,6 +507,26 @@ module Bulkrax
       defined?(RSolr::Error::Http) && error.is_a?(RSolr::Error::Http)
     end
 
+    # Hyrax's rules: deposit in a collection and read the record joining it, or edit both works
+    def self.membership_actions(parent_is_collection)
+      parent_is_collection ? %i[deposit read] : %i[edit edit]
+    end
+
+    # Hyrax's forms ask for no access to keep a membership a record already has
+    def self.member_of?(parent:, child:)
+      ids, member = parent.try(:collection?) ? [child.try(:member_of_collection_ids), parent.id] : [parent.try(:member_ids), child.id]
+      Array(ids).map(&:to_s).include?(member.to_s)
+    end
+
+    def self.authorize_membership!(ability, parent:, child:)
+      parent_action, child_action = membership_actions(parent.try(:collection?))
+      [[parent_action, parent], [child_action, child]].each do |action, record|
+        next if permitted?(ability, action, record)
+
+        raise AccessDenied, "Not allowed to #{action} #{record.id}"
+      end
+    end
+
     def ability
       @ability ||= ::Ability.new(user)
     end

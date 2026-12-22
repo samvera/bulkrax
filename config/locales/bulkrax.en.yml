@@ -434,6 +434,11 @@ en:
           passed_warnings: Validation Passed with Warnings
           recognized_fields: 'Recognized fields: %{fields}'
           record_permission_validator:
+            relationship:
+              deposit: "You can't add records to '%{value}', so this row can't be related to it."
+              edit: "You can't edit '%{value}', so this row can't be related to it."
+              read: "You can't view '%{value}', so this row can't add it to a collection."
+              suggestion: Remove the reference, or ask someone who can change both records to import this row.
             delete:
               message: "'%{value}' matches a record you can't delete, so this row can't delete it."
               suggestion: Remove this row, or ask someone who can delete the record to import it.

@@ -436,6 +436,11 @@ fr:
           passed_warnings: Validation réussie avec avertissements
           recognized_fields: 'Champs reconnus : %{fields}'
           record_permission_validator:
+            relationship:
+              deposit: "Vous ne pouvez pas ajouter d'enregistrements à « %{value} » ; cette ligne ne peut donc pas y être liée."
+              edit: "Vous ne pouvez pas modifier « %{value} » ; cette ligne ne peut donc pas y être liée."
+              read: "Vous ne pouvez pas consulter « %{value} » ; cette ligne ne peut donc pas l'ajouter à une collection."
+              suggestion: "Retirez la référence, ou demandez à une personne autorisée à modifier les deux enregistrements d'importer cette ligne."
             delete:
               message: "« %{value} » correspond à un enregistrement que vous ne pouvez pas supprimer ; cette ligne ne peut donc pas le supprimer."
               suggestion: Retirez cette ligne, ou demandez à une personne autorisée à supprimer l'enregistrement de l'importer.

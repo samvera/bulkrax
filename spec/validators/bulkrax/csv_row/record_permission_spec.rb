@@ -123,4 +123,99 @@ RSpec.describe Bulkrax::CsvRow::RecordPermission do
       expect(ability).not_to have_received(:can?).with(:deposit, anything)
     end
   end
+
+  context 'with relationships' do
+    let(:collection) { double('collection', id: 'col-1', collection?: true) }
+    let(:parent_work) { double('parent work', id: 'pw-1', collection?: false) }
+    let(:member) { double('member', id: 'm-1', collection?: false) }
+    let(:referenced) { { 'col-1' => collection, 'pw-1' => parent_work, 'm-1' => member, 'row-2' => parent_work, 'gone-1' => member } }
+
+    def make_relationship_context(match = nil)
+      make_context(match).merge(all_ids: Set['work1', 'row-2'], deleted_ids: Set['gone-1'], parent_columns: ['parents'],
+                                children_columns: ['children'], find_referenced_record: ->(id) { referenced[id] })
+    end
+
+    def make_row(parent: nil, children: nil, model: 'GenericWork')
+      make_record.merge(model: model, parent: parent, children: children)
+    end
+
+    def categories(context)
+      context[:errors].map { |e| e[:category] }
+    end
+
+    it "blocks a row joining a collection the user can't deposit in" do
+      context = make_relationship_context
+      described_class.call(make_row(parent: 'col-1'), 2, context)
+      expect(ability).to have_received(:can?).with(:deposit, collection)
+      expect(context[:errors].first).to include(row: 2, severity: 'error', category: 'relationship_not_permitted',
+                                                column: 'parents', value: 'col-1')
+    end
+
+    it 'lets a new record join a collection the user can deposit in' do
+      allow(ability).to receive(:can?).with(:deposit, collection).and_return(true)
+      context = make_relationship_context
+      described_class.call(make_row(parent: 'col-1'), 2, context)
+      expect(context[:errors]).to be_empty
+    end
+
+    it "blocks a row placing its work under a work the user can't edit" do
+      context = make_relationship_context
+      described_class.call(make_row(parent: 'pw-1'), 2, context)
+      expect(ability).to have_received(:can?).with(:edit, parent_work)
+      expect(context[:errors].first).to include(category: 'relationship_not_permitted', column: 'parents', value: 'pw-1')
+    end
+
+    it "blocks a work row taking in a record the user can't edit" do
+      context = make_relationship_context
+      described_class.call(make_row(children: 'm-1'), 2, context)
+      expect(ability).to have_received(:can?).with(:edit, member)
+      expect(context[:errors].first).to include(category: 'relationship_not_permitted', column: 'children', value: 'm-1')
+    end
+
+    it 'needs only read access to a record a new collection takes in' do
+      record = make_row(children: 'm-1', model: Bulkrax.collection_model_class.to_s)
+      context = make_relationship_context
+      described_class.call(record, 2, context)
+      expect(context[:errors].first).to include(category: 'relationship_not_permitted', column: 'children', value: 'm-1')
+
+      allow(ability).to receive(:can?).with(:read, member).and_return(true)
+      context = make_relationship_context
+      described_class.call(record, 2, context)
+      expect(context[:errors]).to be_empty
+    end
+
+    it "blocks an existing collection taking in records when the user can't deposit in it" do
+      records['rec-1'] = double('collection', id: 'rec-1', collection?: true)
+      allow(ability).to receive(:can?).with(:edit, records['rec-1']).and_return(true)
+      allow(ability).to receive(:can?).with(:read, member).and_return(true)
+      context = make_relationship_context(field: nil, value: 'work1', record_id: 'rec-1')
+      described_class.call(make_row(children: 'm-1', model: Bulkrax.collection_model_class.to_s), 2, context)
+      expect(context[:errors].map { |e| e.values_at(:category, :column, :value) }).to eq([['relationship_not_permitted', 'children', 'work1']])
+    end
+
+    it 'asks nothing about memberships the row\'s record already has' do
+      records['rec-1'] = double('collection', id: 'rec-1', collection?: true, member_of_collection_ids: ['col-1'], member_ids: [])
+      allow(ability).to receive(:can?).with(:edit, records['rec-1']).and_return(true)
+      allow(member).to receive(:member_of_collection_ids).and_return(['rec-1'])
+      context = make_relationship_context(field: nil, value: 'work1', record_id: 'rec-1')
+      described_class.call(make_row(parent: 'col-1', children: 'm-1', model: Bulkrax.collection_model_class.to_s), 2, context)
+      expect(context[:errors]).to be_empty
+    end
+
+    it 'leaves references to rows of the sheet, deleted rows and unknown records to the other checks' do
+      context = make_relationship_context
+      described_class.call(make_row(parent: 'row-2', children: 'gone-1'), 2, context)
+      described_class.call(make_row(parent: 'unknown-1'), 3, context)
+      expect(context[:errors]).to be_empty
+      expect(ability).not_to have_received(:can?)
+    end
+
+    it 'checks no relationships on file set or delete rows' do
+      [make_row(parent: 'pw-1', model: Bulkrax.file_model_class.to_s), make_row(parent: 'col-1').merge(deleting: true)].each do |record|
+        context = make_relationship_context
+        described_class.call(record, 2, context)
+        expect(categories(context)).not_to include('relationship_not_permitted')
+      end
+    end
+  end
 end

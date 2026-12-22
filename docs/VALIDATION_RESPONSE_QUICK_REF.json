@@ -167,6 +167,7 @@
       "delete_record_not_found",
       "record_not_editable",
       "admin_set_not_depositable",
+      "relationship_not_permitted",
       "invalid_parent_reference",
       "invalid_child_reference",
       "deleted_record_reference",
