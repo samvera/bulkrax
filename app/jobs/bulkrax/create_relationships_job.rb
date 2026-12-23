@@ -70,7 +70,9 @@ module Bulkrax
       @number_of_successes = 0
       @number_of_failures = 0
       @errors = []
+      @refusals = []
       @parent_record_members_added = false
+      @parent_record_reindex_only = false
       @last_attempt = failure_count + 1 >= max_failure_count
 
       parent_entry, parent_record = find_record(parent_identifier, @importer_run_id)
@@ -94,6 +96,7 @@ module Bulkrax
         @errors = ["Parent record #{parent_identifier} not yet available for creating relationships with children records."]
       end
 
+      fail_refused_relationships(parent_entry) if @refusals.present?
       if @errors.present?
         failure_count += 1
         # Waiting on a lock isn't a failure until the retries run out
@@ -134,11 +137,8 @@ module Bulkrax
           raise "#{rel} needs a parent to create relationship" if rel.parent_id.nil?
           add_to_collection(relationship: rel, parent_record: parent_record, ability: ability)
           @number_of_successes += 1
-          @parent_record_members_added = true
         rescue => e
-          rel.update(status_message: e.message.truncate(STATUS_MESSAGE_LIMIT)) if @last_attempt
-          @number_of_failures += 1
-          @errors << e
+          record_relationship_error(rel, e)
         end
       end
       # if collection members were added, we reindex the collection
@@ -170,11 +170,8 @@ module Bulkrax
             # after each relationship to ensure that we don't lose the membership.
             parent_record = add_to_work(relationship: rel, parent_record: parent_record, ability: ability)
             self.number_of_successes += 1
-            @parent_record_members_added = true
           rescue => e
-            rel.update(status_message: e.message.truncate(STATUS_MESSAGE_LIMIT)) if @last_attempt
-            @number_of_failures += 1
-            @errors << e
+            record_relationship_error(rel, e)
           end
         end
 
@@ -186,6 +183,8 @@ module Bulkrax
           reloaded_parent = Bulkrax.object_factory.find(parent_record.id)
           Bulkrax.object_factory.update_index(resources: [reloaded_parent])
           Bulkrax.object_factory.publish(event: 'object.membership.updated', object: reloaded_parent, user: @user)
+        elsif @parent_record_reindex_only
+          Bulkrax.object_factory.update_index(resources: [Bulkrax.object_factory.find(parent_record.id)])
         end
       end
     end
@@ -197,9 +196,13 @@ module Bulkrax
         _child_entry, child_record = find_record(relationship.child_id, @importer_run_id)
         raise child_not_found(relationship) unless child_record
         raise "Cannot add child collection (ID=#{relationship.child_id}) to parent work (ID=#{relationship.parent_id})" if child_record.collection? && parent_record.work?
-        ability.authorize!(:edit, child_record)
-        # We could do this outside of the loop, but that could lead to odd counter failures.
-        ability.authorize!(:edit, parent_record)
+        # Asks nothing and saves nothing; the reindex repairs an earlier attempt that saved but failed to index
+        if Bulkrax.object_factory.member_of?(parent: parent_record, child: child_record)
+          Bulkrax.object_factory.update_index(resources: [child_record])
+          return relationship.destroy
+        end
+
+        Bulkrax.object_factory.authorize_membership!(ability, parent: parent_record, child: child_record)
         # It is important to lock the child records as they are the ones being saved.
         # However, locking doesn't seem to be working so we will reload the child record before saving.
         # This is a workaround for the fact that the lock manager doesn't seem to be working.
@@ -211,6 +214,7 @@ module Bulkrax
           )
         end
         relationship.destroy
+        @parent_record_members_added = true
       end
     end
 
@@ -222,10 +226,14 @@ module Bulkrax
       _child_entry, child_record = find_record(relationship.child_id, @importer_run_id)
       raise child_not_found(relationship) unless child_record
       raise "Cannot add child collection (ID=#{relationship.child_id}) to parent work (ID=#{relationship.parent_id})" if child_record.collection? && parent_record.work?
+      if Bulkrax.object_factory.member_of?(parent: parent_record, child: child_record)
+        @parent_record_reindex_only = true
+        Bulkrax.object_factory.update_index_for_file_sets_of(resource: child_record) if update_child_records_works_file_sets?
+        relationship.destroy
+        return parent_record
+      end
 
-      ability.authorize!(:edit, child_record)
-      # We could do this outside of the loop, but that could lead to odd counter failures.
-      ability.authorize!(:edit, parent_record)
+      Bulkrax.object_factory.authorize_membership!(ability, parent: parent_record, child: child_record)
       updated_parent = Bulkrax.object_factory.add_child_to_parent_work(
         parent: parent_record,
         child: child_record
@@ -233,8 +241,22 @@ module Bulkrax
       # default is false for this... do not typically need to index file sets of child records
       Bulkrax.object_factory.update_index_for_file_sets_of(resource: child_record) if update_child_records_works_file_sets?
       relationship.destroy
+      @parent_record_members_added = true
 
       updated_parent
+    end
+
+    # A refusal won't change on a retry, so it fails the relationship at once
+    def record_relationship_error(relationship, error)
+      refused = error.is_a?(AccessDenied)
+      relationship.update(status_message: error.message.truncate(STATUS_MESSAGE_LIMIT)) if @last_attempt || refused
+      @number_of_failures += 1
+      (refused ? @refusals : @errors) << error
+    end
+
+    def fail_refused_relationships(parent_entry)
+      parent_entry&.set_status_info(@refusals.last, importer_run)
+      record_relationship_failures
     end
 
     def child_not_found(relationship)

@@ -58,6 +58,7 @@ pt-BR:
           needs_repair: Precisa de reparo
           unapproved: Não aprovado
         worktype: Tipo de trabalho
+      owner_cannot_export: O proprietário do exportador não tem mais permissão para exportar, então esta execução não foi iniciada.
       prompts:
         export_from: Por favor, selecione uma fonte de exportação.
         export_type: Por favor, selecione um tipo de exportação.
@@ -77,6 +78,7 @@ pt-BR:
       upload_corrected_entries: 'Enviar entradas corrigidas: %{name}'
       upload_corrected_entries_action: Enviar entradas corrigidas
     importer:
+      admin_set_not_depositable: Você não pode depositar obras neste conjunto de administrador.
       bagit:
         bags_to_import: 'Mala ou malas para importar:'
         file_style:
@@ -187,6 +189,7 @@ pt-BR:
           institution: Instituição
           private: Privado
           public: Público
+      owner_cannot_import: O proprietário do importador não tem mais permissão para importar, então esta execução não foi iniciada.
       upload_corrected_entries:
         click_here: Clique aqui
         csv_only: Somente arquivos CSV são permitidos.
@@ -430,6 +433,18 @@ pt-BR:
           passed: Validação aprovada
           passed_warnings: Validação aprovada com advertências.
           recognized_fields: 'Campos reconhecidos: %{fields}'
+          record_permission_validator:
+            relationship:
+              deposit: "Você não pode adicionar registros a '%{value}', então esta linha não pode ser relacionada a ele."
+              edit: "Você não pode editar '%{value}', então esta linha não pode ser relacionada a ele."
+              read: "Você não pode visualizar '%{value}', então esta linha não pode adicioná-lo a uma coleção."
+              suggestion: "Remova a referência ou peça a alguém que possa alterar os dois registros para importar esta linha."
+            delete:
+              message: "'%{value}' corresponde a um registro que você não pode excluir, então esta linha não pode excluí-lo."
+              suggestion: Remova esta linha ou peça a alguém que possa excluir o registro para importá-la.
+            update:
+              message: "'%{value}' corresponde a um registro que você não pode editar, então esta linha não pode atualizá-lo."
+              suggestion: Remova esta linha ou peça a alguém que possa editar o registro para importá-la.
           files_referenced_no_zip_notice:
             message: "O CSV faz referência a arquivos, mas nenhum ZIP foi enviado."
             suggestion: "Envie um ZIP com os arquivos referenciados ou certifique-se de que eles estejam acessíveis no servidor no momento da importação."

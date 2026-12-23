@@ -20,9 +20,10 @@ module Bulkrax
         # @param zip_file [File, ActionDispatch::Http::UploadedFile, nil]
         # @param admin_set_id [String, nil]
         # @param csv_in_zip [Boolean] true when csv_file was extracted from zip_file
+        # @param ability [Ability, nil] the importing user's, to report rows changing records they can't change
         # @return [Hash] validation result compatible with the guided import UI
         # @raise [Bulkrax::UnzipError] when zip_file can't be read
-        def validate_csv(csv_file:, zip_file: nil, admin_set_id: nil, csv_in_zip: false, create_new_records: false)
+        def validate_csv(csv_file:, zip_file: nil, admin_set_id: nil, csv_in_zip: false, create_new_records: false, ability: nil) # rubocop:disable Metrics/ParameterLists
           raw_csv, headers, mapping_manager, mappings, source_id_key, csv_data, field_metadata, field_analyzer =
             parse_csv_inputs(csv_file, admin_set_id)
 
@@ -34,7 +35,7 @@ module Bulkrax
           drop_identified_source_field!(missing_required, mappings, source_id_key, csv_data)
           notices, row_errors, collections, works, file_sets =
             run_validations(csv_data, all_ids, headers, source_id_key, mappings, field_metadata, missing_required, zip_file,
-                            mapping_manager: mapping_manager, csv_in_zip: csv_in_zip, row_ids: row_ids)
+                            mapping_manager: mapping_manager, csv_in_zip: csv_in_zip, row_ids: row_ids, ability: ability, admin_set_id: admin_set_id)
 
           result = assemble_result(
             headers: headers, missing_required: missing_required, header_issues: header_issues,
@@ -71,7 +72,7 @@ module Bulkrax
         # Builds notices, runs row validators, and hierarchy extraction.
         # Returns [notices, row_errors, collections, works, file_sets].
         # `row_ids` is set when the sheet's ids only link its rows; see #row_ids_of
-        def run_validations(csv_data, all_ids, headers, source_id_key, mappings, field_metadata, missing_required, zip_file, mapping_manager: nil, csv_in_zip: false, row_ids: nil) # rubocop:disable Metrics/ParameterLists
+        def run_validations(csv_data, all_ids, headers, source_id_key, mappings, field_metadata, missing_required, zip_file, mapping_manager: nil, csv_in_zip: false, row_ids: nil, ability: nil, admin_set_id: nil) # rubocop:disable Metrics/ParameterLists
           find_record          = build_find_record
           find_existing_record = build_find_existing_record(mappings, create_new_records: !row_ids.nil?)
           notices              = []
@@ -82,7 +83,7 @@ module Bulkrax
           zip_plan                       = build_zip_plan(zip_file, csv_data, csv_in_zip: csv_in_zip)
           row_errors                     = run_row_validators(csv_data, all_ids, source_id_key, mappings, field_metadata, find_record, notices,
                                                               mapping_manager: mapping_manager, zip_plan: zip_plan, find_existing_record: find_existing_record,
-                                                              row_ids: row_ids || {})
+                                                              row_ids: row_ids || {}, ability: ability, admin_set_id: admin_set_id)
           collections, works, file_sets  = extract_hierarchy_items(csv_data, all_ids, find_record, mappings, find_existing_record: find_existing_record, row_ids: row_ids || {})
           [notices, row_errors, collections, works, file_sets]
         end
@@ -167,7 +168,7 @@ module Bulkrax
         end
 
         # Runs all registered row validators and returns the collected errors.
-        def run_row_validators(csv_data, all_ids, source_id_key, mappings, field_metadata, find_record, notices = [], mapping_manager: nil, zip_plan: nil, find_existing_record: nil, row_ids: {}) # rubocop:disable Metrics/ParameterLists
+        def run_row_validators(csv_data, all_ids, source_id_key, mappings, field_metadata, find_record, notices = [], mapping_manager: nil, zip_plan: nil, find_existing_record: nil, row_ids: {}, ability: nil, admin_set_id: nil) # rubocop:disable Metrics/ParameterLists
           context = {
             errors: [],
             warnings: [],
@@ -181,6 +182,8 @@ module Bulkrax
             find_existing_record: find_existing_record,
             notices: notices,
             zip_plan: zip_plan,
+            ability: ability,
+            admin_set_id: admin_set_id,
             **relationship_context(csv_data, mappings, find_existing_record, row_ids)
           }
           csv_data.each_with_index do |record, index|

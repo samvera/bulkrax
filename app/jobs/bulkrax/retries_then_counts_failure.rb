@@ -18,6 +18,10 @@ module Bulkrax
       retry_on Lockable::RecordLockedError, wait: ->(executions) { Lockable.retry_wait(executions) }, attempts: 6 do |job, error|
         job.count_as_failed(*job.counted_ids, error)
       end
+      # A refused change stays refused, so count it now; declared last, so it wins over retry_on StandardError
+      discard_on AccessDenied do |job, error|
+        job.count_as_failed(*job.counted_ids, error)
+      end
     end
 
     # One transaction, so a failure part way through leaves nothing counted for a

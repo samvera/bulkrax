@@ -141,7 +141,8 @@ module Bulkrax
     end
 
     def run_validation(csv_file, zip_file, admin_set_id: nil, csv_in_zip: false, create_new_records: false)
-      CsvParser.validate_csv(csv_file: csv_file, zip_file: zip_file, admin_set_id: admin_set_id, csv_in_zip: csv_in_zip, create_new_records: create_new_records)
+      CsvParser.validate_csv(csv_file: csv_file, zip_file: zip_file, admin_set_id: admin_set_id, csv_in_zip: csv_in_zip,
+                             create_new_records: create_new_records, ability: current_ability)
     end
 
     def importer_params

@@ -464,6 +464,77 @@ module Bulkrax
       raise NotImplementedError, "#{self.class}##{__method__}"
     end
 
+    # An import may change only the records its user could change in the repository's own pages
+    def authorize_record!(action, record, acting_user = user)
+      acting_user ||= user
+      return if record.nil? || self.class.permitted?(ability_for(acting_user), action, record)
+
+      raise AccessDenied, "#{source_identifier_value}: #{acting_user} is not allowed to #{action} #{record.try(:id) || record}"
+    end
+
+    # A row naming members takes them into the record, so a later delete of the record would delete them
+    def authorize_new_members!
+      (Array(attributes[:member_ids]).compact_blank.map(&:to_s) - Array(object.try(:member_ids)).map(&:to_s)).uniq.each do |id|
+        authorize_record!(:edit, id)
+      end
+    end
+
+    # Hyrax's forms ask for deposit access to put a work in an admin set or collection, but not to keep it there
+    def authorize_deposits!
+      return unless Bulkrax.hyrax_loaded?
+
+      (deposit_targets - current_placements).each do |id|
+        next if self.class.permitted?(ability, :deposit, id)
+
+        raise AccessDenied, "#{source_identifier_value}: #{user} is not allowed to deposit in #{id}"
+      end
+    end
+
+    # Asks about the record itself, since Hyku's ability has no deposit rule for an id. A check
+    # Hyrax can't make, such as for a record missing from the index or an admin set with no
+    # permission template, refuses; an unavailable index raises, so the import retries.
+    # Apps without Hyrax override this with their own rule.
+    def self.permitted?(ability, action, record)
+      record = find_or_nil(record.to_s) if record.is_a?(String) || (defined?(Valkyrie::ID) && record.is_a?(Valkyrie::ID))
+      record.present? && ability.can?(action, record)
+    rescue StandardError => e
+      raise if search_index_unavailable?(e)
+      Rails.logger.error("#{self}.permitted?: checking #{action} on #{record.try(:id) || record} failed: #{e.message}")
+      false
+    end
+
+    def self.search_index_unavailable?(error)
+      defined?(RSolr::Error::Http) && error.is_a?(RSolr::Error::Http)
+    end
+
+    # Hyrax's rules: deposit in a collection and read the record joining it, or edit both works
+    def self.membership_actions(parent_is_collection)
+      parent_is_collection ? %i[deposit read] : %i[edit edit]
+    end
+
+    # Hyrax's forms ask for no access to keep a membership a record already has
+    def self.member_of?(parent:, child:)
+      ids, member = parent.try(:collection?) ? [child.try(:member_of_collection_ids), parent.id] : [parent.try(:member_ids), child.id]
+      Array(ids).map(&:to_s).include?(member.to_s)
+    end
+
+    def self.authorize_membership!(ability, parent:, child:)
+      parent_action, child_action = membership_actions(parent.try(:collection?))
+      [[parent_action, parent], [child_action, child]].each do |action, record|
+        next if permitted?(ability, action, record)
+
+        raise AccessDenied, "Not allowed to #{action} #{record.id}"
+      end
+    end
+
+    def ability
+      @ability ||= ::Ability.new(user)
+    end
+
+    def ability_for(acting_user)
+      acting_user == user ? ability : ::Ability.new(acting_user)
+    end
+
     ##
     # @api public
     #
@@ -496,6 +567,9 @@ module Bulkrax
       arg_hash = { id: attributes[:id], name: 'UPDATE', klass: klass }
 
       @object = find
+      authorize_record!(:edit, object)
+      authorize_deposits! unless klass == Bulkrax.file_model_class
+      authorize_new_members!
       if object
         conditionally_set_reindex_extent
         ActiveSupport::Notifications.instrument('import.importer', arg_hash) { update }
@@ -549,6 +623,19 @@ module Bulkrax
     end
 
     private
+
+    def deposit_targets
+      collections = Array(attributes[:member_of_collection_ids]) +
+                    Array(attributes[:member_of_collections_attributes]&.values).map { |c| c[:id] }
+      collections.unshift(attributes[:admin_set_id]) unless klass == Bulkrax.collection_model_class
+      collections.compact_blank.map(&:to_s).uniq
+    end
+
+    def current_placements
+      return [] unless object
+
+      [object.try(:admin_set_id), *Array(object.try(:member_of_collection_ids))].compact.map(&:to_s)
+    end
 
     def apply_depositor_metadata
       object.apply_depositor_metadata(@user) && object.save! if object.depositor.nil?

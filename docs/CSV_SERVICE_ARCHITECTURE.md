@@ -88,6 +88,7 @@ CsvParser.validate_csv
         │     ├── CsvRow::ControlledVocabulary
         │     ├── CsvRow::FileReference
         │     ├── CsvRow::DeleteRecord
+        │     ├── CsvRow::RecordPermission
         │     ├── CsvRow::Visibility
         │     ├── CsvRow::FileSetFiles
         │     └── CsvRow::TrueFalseValues
@@ -183,6 +184,7 @@ Bulkrax.csv_row_validators
 #   Bulkrax::CsvRow::ControlledVocabulary,
 #   Bulkrax::CsvRow::FileReference,
 #   Bulkrax::CsvRow::DeleteRecord,
+#   Bulkrax::CsvRow::RecordPermission,
 #   Bulkrax::CsvRow::Visibility,
 #   Bulkrax::CsvRow::FileSetFiles,
 #   Bulkrax::CsvRow::TrueFalseValues

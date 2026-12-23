@@ -64,21 +64,21 @@ RSpec.describe Bulkrax::CsvParser::CsvValidationHelpers do
     end
   end
 
-  describe '#find_record_by_source_identifier' do
+  describe '#find_referenced_record' do
     let(:work_identifier)        { 'source' }
     let(:work_identifier_search) { 'source_sim' }
 
     def find(id)
-      host.find_record_by_source_identifier(id, work_identifier, work_identifier_search)
+      host.find_referenced_record(id, work_identifier, work_identifier_search)
     end
 
     context 'when the identifier is blank' do
-      it 'returns false for nil' do
-        expect(find(nil)).to be false
+      it 'returns nothing for nil' do
+        expect(find(nil)).to be_nil
       end
 
-      it 'returns false for an empty string' do
-        expect(find('')).to be false
+      it 'returns nothing for an empty string' do
+        expect(find('')).to be_nil
       end
     end
 
@@ -93,8 +93,8 @@ RSpec.describe Bulkrax::CsvParser::CsvValidationHelpers do
         allow(Bulkrax::ValkyrieObjectFactory).to receive(:search_by_property).and_return(nil)
       end
 
-      it 'returns false — a Bulkrax Entry alone does not confirm the object exists in the repo' do
-        expect(find('entry_id_001')).to be false
+      it 'returns nothing — a Bulkrax Entry alone does not confirm the object exists in the repo' do
+        expect(find('entry_id_001')).to be_nil
       end
     end
 
@@ -105,11 +105,13 @@ RSpec.describe Bulkrax::CsvParser::CsvValidationHelpers do
       before do
         allow(Hyrax.query_service).to receive(:find_by)
           .with(id: 'repo-uuid-001')
-          .and_return(instance_double(Hyrax::Work))
+          .and_return(repo_work)
       end
 
-      it 'returns true' do
-        expect(find('repo-uuid-001')).to be true
+      let(:repo_work) { instance_double(Hyrax::Work) }
+
+      it 'returns the record' do
+        expect(find('repo-uuid-001')).to be repo_work
       end
 
       it 'does not fall through to search_by_property' do
@@ -139,11 +141,13 @@ RSpec.describe Bulkrax::CsvParser::CsvValidationHelpers do
           allow(Bulkrax::ValkyrieObjectFactory).to receive(:search_by_property)
             .with(value: 'custom_source_001', klass: Work,
                   search_field: work_identifier_search, name_field: work_identifier)
-            .and_return(instance_double(Hyrax::Work))
+            .and_return(found_work)
         end
 
-        it 'returns true' do
-          expect(find('custom_source_001')).to be true
+        let(:found_work) { instance_double(Hyrax::Work) }
+
+        it 'returns the record' do
+          expect(find('custom_source_001')).to be found_work
         end
       end
 
@@ -154,8 +158,8 @@ RSpec.describe Bulkrax::CsvParser::CsvValidationHelpers do
           allow(Bulkrax::ValkyrieObjectFactory).to receive(:search_by_property).and_return(nil)
         end
 
-        it 'returns false' do
-          expect(find('nonexistent_id')).to be false
+        it 'returns nothing' do
+          expect(find('nonexistent_id')).to be_nil
         end
       end
 
@@ -190,8 +194,8 @@ RSpec.describe Bulkrax::CsvParser::CsvValidationHelpers do
         allow(Hyrax.query_service).to receive(:find_by).and_raise(Hyrax::ObjectNotFoundError)
       end
 
-      it 'returns false instead of propagating the error' do
-        expect(find('some_id')).to be false
+      it 'returns nothing instead of propagating the error' do
+        expect(find('some_id')).to be_nil
       end
     end
   end

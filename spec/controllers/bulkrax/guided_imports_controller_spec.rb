@@ -66,6 +66,11 @@ module Bulkrax
           post_validate(importer: { parser_fields: { files: [csv_upload], create_new_records: '1' } })
           expect(Bulkrax::CsvParser).to have_received(:validate_csv).with(hash_including(create_new_records: true))
         end
+
+        it "checks the rows against what the user may change" do
+          post_validate(importer: { parser_fields: { files: [csv_upload] } })
+          expect(Bulkrax::CsvParser).to have_received(:validate_csv).with(hash_including(ability: current_ability))
+        end
       end
 
       context 'with a CSV that is not UTF-8' do

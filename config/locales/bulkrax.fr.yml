@@ -58,6 +58,7 @@ fr:
           needs_repair: Nécessite une réparation
           unapproved: Non approuvé
         worktype: Type de travail
+      owner_cannot_export: Le propriétaire de l'exportateur n'est plus autorisé à exporter ; cette exécution n'a donc pas démarré.
       prompts:
         export_from: Veuillez sélectionner une source d'exportation
         export_type: Veuillez sélectionner un type d'exportation
@@ -77,6 +78,7 @@ fr:
       upload_corrected_entries_action: Téléverser les entrées corrigées
       upload_corrected_entries: 'Entrées corrigées à télécharger : %{name}'
     importer:
+      admin_set_not_depositable: Vous ne pouvez pas déposer d'œuvres dans cet ensemble d'administrateur.
       bagit:
         bags_to_import: 'Sac(s) à importer :'
         file_style:
@@ -189,6 +191,7 @@ fr:
           institution: Institution
           private: Privé
           public: Publique
+      owner_cannot_import: Le propriétaire de l'importateur n'est plus autorisé à importer ; cette exécution n'a donc pas démarré.
       upload_corrected_entries:
         click_here: Cliquez ici
         csv_only: Seuls les fichiers CSV sont autorisés.
@@ -432,6 +435,18 @@ fr:
           passed: Validation réussie
           passed_warnings: Validation réussie avec avertissements
           recognized_fields: 'Champs reconnus : %{fields}'
+          record_permission_validator:
+            relationship:
+              deposit: "Vous ne pouvez pas ajouter d'enregistrements à « %{value} » ; cette ligne ne peut donc pas y être liée."
+              edit: "Vous ne pouvez pas modifier « %{value} » ; cette ligne ne peut donc pas y être liée."
+              read: "Vous ne pouvez pas consulter « %{value} » ; cette ligne ne peut donc pas l'ajouter à une collection."
+              suggestion: "Retirez la référence, ou demandez à une personne autorisée à modifier les deux enregistrements d'importer cette ligne."
+            delete:
+              message: "« %{value} » correspond à un enregistrement que vous ne pouvez pas supprimer ; cette ligne ne peut donc pas le supprimer."
+              suggestion: Retirez cette ligne, ou demandez à une personne autorisée à supprimer l'enregistrement de l'importer.
+            update:
+              message: "« %{value} » correspond à un enregistrement que vous ne pouvez pas modifier ; cette ligne ne peut donc pas le mettre à jour."
+              suggestion: Retirez cette ligne, ou demandez à une personne autorisée à modifier l'enregistrement de l'importer.
           files_referenced_no_zip_notice:
             message: "Le CSV fait référence à des fichiers, mais aucun fichier ZIP n'a été téléversé."
             suggestion: "Téléversez un fichier ZIP contenant les fichiers référencés, ou assurez-vous qu'ils seront accessibles sur le serveur au moment de l'importation."

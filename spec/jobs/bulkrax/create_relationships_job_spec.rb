@@ -26,7 +26,7 @@ module Bulkrax
     before do
       allow(ImporterRun).to receive(:update_counters).and_return(true)
       allow(Ability).to receive(:new).and_return(ability)
-      allow(ability).to receive(:authorize!).and_return(true)
+      allow(ability).to receive(:can?).and_return(true)
       # The real work happens in the object factory. Each object factory
       # should have its own tests to verify that it does the right thing.
       allow(Bulkrax.object_factory).to receive(:add_resource_to_collection).and_return(true)
@@ -97,6 +97,12 @@ module Bulkrax
           expect(Bulkrax.object_factory).to receive(:publish).with(event: 'object.membership.updated', object: collection1, user: importer.current_run.user)
           expect(ImporterRun).to receive(:update_counters).with(importer.current_run.id, processed_relationships: 1)
           perform
+        end
+
+        it "checks the work against the collection with the factory's membership rule" do
+          allow(Bulkrax.object_factory).to receive(:authorize_membership!)
+          perform
+          expect(Bulkrax.object_factory).to have_received(:authorize_membership!).with(ability, parent: collection1, child: work1)
         end
 
         it 'deletes the pending relationship' do
@@ -192,6 +198,12 @@ module Bulkrax
           expect(Bulkrax.object_factory).not_to receive(:update_index_for_file_sets_of)
           expect(ImporterRun).to receive(:update_counters).with(importer.current_run.id, processed_relationships: 1)
           perform
+        end
+
+        it "checks the child work against the parent with the factory's membership rule" do
+          allow(Bulkrax.object_factory).to receive(:authorize_membership!)
+          perform
+          expect(Bulkrax.object_factory).to have_received(:authorize_membership!).with(ability, parent: work1, child: work2)
         end
 
         it 'deletes the pending relationship' do
@@ -402,6 +414,134 @@ module Bulkrax
             expect(importer.reload.status).to eq('Complete')
           end
         end
+      end
+
+      context 'when the child is already in the parent collection' do
+        let(:parent_identifier) { collection1_entry.identifier }
+        let!(:relationship) do
+          create(:pending_relationship, importer_run_id: importer.current_run.id, parent_id: parent_identifier, child_id: work1_entry.identifier, order: 1)
+        end
+
+        before do
+          allow(create_relationships_job).to receive(:find_record).with(parent_identifier, importer.current_run.id).and_return([collection1_entry, collection1])
+          allow(create_relationships_job).to receive(:find_record).with(work1_entry.identifier, importer.current_run.id).and_return([work1_entry, work1])
+          allow(work1).to receive(:member_of_collection_ids).and_return([collection1.id])
+          allow(ability).to receive(:can?).and_return(false)
+        end
+
+        it 'drops the relationship without asking or saving either record' do
+          perform
+          expect(Bulkrax.object_factory).not_to have_received(:add_resource_to_collection)
+          expect(Bulkrax.object_factory).not_to have_received(:publish)
+          expect(ability).not_to have_received(:can?)
+          expect(Bulkrax::PendingRelationship.exists?(relationship.id)).to be false
+        end
+
+        it 'reindexes the child, in case an earlier attempt saved it but failed to index it' do
+          perform
+          expect(Bulkrax.object_factory).to have_received(:update_index).with(resources: [work1])
+        end
+      end
+
+      context 'when the child work is already in the parent work' do
+        let(:parent_identifier) { work1_entry.identifier }
+        let(:child_work) { build(:work, id: 'work2_id') }
+        let!(:relationship) do
+          create(:pending_relationship, importer_run_id: importer.current_run.id, parent_id: parent_identifier, child_id: work2_entry.identifier, order: 1)
+        end
+
+        before do
+          allow(create_relationships_job).to receive(:find_record).with(parent_identifier, importer.current_run.id).and_return([work1_entry, work1])
+          allow(create_relationships_job).to receive(:find_record).with(work2_entry.identifier, importer.current_run.id).and_return([work2_entry, child_work])
+          allow(work1).to receive(:member_ids).and_return([child_work.id])
+          allow(ability).to receive(:can?).and_return(false)
+        end
+
+        it 'drops the relationship without asking or saving either work' do
+          perform
+          expect(Bulkrax.object_factory).not_to have_received(:add_child_to_parent_work)
+          expect(Bulkrax.object_factory).not_to have_received(:save!)
+          expect(Bulkrax.object_factory).not_to have_received(:publish)
+          expect(ability).not_to have_received(:can?)
+          expect(Bulkrax::PendingRelationship.exists?(relationship.id)).to be false
+        end
+
+        it 'reindexes the parent work, in case an earlier attempt saved it but failed to index it' do
+          perform
+          expect(Bulkrax.object_factory).to have_received(:update_index).with(resources: [work1])
+        end
+
+        it "reindexes the child's file sets when the app asks for that on every link" do
+          allow(create_relationships_job).to receive(:update_child_records_works_file_sets?).and_return(true)
+          allow(Bulkrax.object_factory).to receive(:update_index_for_file_sets_of)
+          perform
+          expect(Bulkrax.object_factory).to have_received(:update_index_for_file_sets_of).with(resource: child_work)
+        end
+      end
+
+      shared_examples 'a refused relationship' do
+        let(:run) { importer.current_run }
+        let!(:relationship) do
+          create(:pending_relationship, importer_run_id: run.id, parent_id: parent_identifier, child_id: work2_entry.identifier, order: 1)
+        end
+
+        before do
+          allow(ImporterRun).to receive(:update_counters).and_call_original
+          allow(create_relationships_job).to receive(:find_record).with(parent_identifier, run.id).and_return([parent_entry, parent_record])
+          allow(create_relationships_job).to receive(:find_record).with(work2_entry.identifier, run.id).and_return([work2_entry, work2])
+          allow(Bulkrax.object_factory).to receive(:authorize_membership!).and_raise(Bulkrax::AccessDenied, "Not allowed to edit #{parent_record.id}")
+          importer.set_status_info('Complete', run)
+        end
+
+        it 'fails it on the first attempt' do
+          perform
+          expect(create_relationships_job).not_to have_received(:reschedule)
+          expect(relationship.reload.status_message).to eq("Not allowed to edit #{parent_record.id}")
+        end
+
+        it 'counts it as failed' do
+          expect { perform }.to change { run.reload.failed_relationships }.by(1)
+          expect(importer.reload.status).to eq('Complete (with failures)')
+        end
+
+        it 'names the refusal on the parent entry' do
+          perform
+          expect(Bulkrax::Entry.find(parent_entry.id).current_status.error_message).to eq("Not allowed to edit #{parent_record.id}")
+        end
+
+        context 'when another child of the parent is not imported yet' do
+          before do
+            create(:pending_relationship, importer_run_id: run.id, parent_id: parent_identifier, child_id: 'missing_child', order: 2)
+            allow(create_relationships_job).to receive(:find_record).with('missing_child', run.id).and_return([nil, nil])
+          end
+
+          it 'still waits for the missing child' do
+            perform
+            expect(create_relationships_job).to have_received(:reschedule).with(hash_including(failure_count: 1))
+          end
+
+          it 'fails the refused one now' do
+            perform
+            expect(relationship.reload.status_message).to eq("Not allowed to edit #{parent_record.id}")
+            expect(run.reload.failed_relationships).to eq(1)
+          end
+        end
+      end
+
+      context 'when the user may not put a record in the parent collection' do
+        let(:parent_identifier) { collection1_entry.identifier }
+        let(:parent_entry) { collection1_entry }
+        let(:parent_record) { collection1 }
+
+        it_behaves_like 'a refused relationship'
+      end
+
+      context 'when the user may not put a work in the parent work' do
+        let(:parent_identifier) { work1_entry.identifier }
+        let(:parent_entry) { work1_entry }
+        let(:parent_record) { work1 }
+
+        it_behaves_like 'a refused relationship'
       end
 
       shared_examples 'a failed relationship that links later' do

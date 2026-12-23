@@ -58,6 +58,7 @@ it:
           needs_repair: Da riparare
           unapproved: Non approvato
         worktype: Tipo di lavoro
+      owner_cannot_export: Il proprietario dell'esportatore non è più autorizzato a esportare, quindi questa esecuzione non è stata avviata.
       prompts:
         export_from: Seleziona una fonte di esportazione
         export_type: Seleziona un tipo di esportazione
@@ -77,6 +78,7 @@ it:
       upload_corrected_entries: 'Carica voci corrette: %{name}'
       upload_corrected_entries_action: Carica voci corrette
     importer:
+      admin_set_not_depositable: Non puoi depositare opere in questo set di amministrazione.
       bagit:
         bags_to_import: 'Borsa o borse da importare:'
         file_style:
@@ -187,6 +189,7 @@ it:
           institution: Istituzione
           private: Privato
           public: Pubblico
+      owner_cannot_import: Il proprietario dell'importatore non è più autorizzato a importare, quindi questa esecuzione non è stata avviata.
       upload_corrected_entries:
         click_here: clicca qui
         csv_only: Sono consentiti solo file CSV.
@@ -430,6 +433,18 @@ it:
           passed: Validazione superata
           passed_warnings: Validazione superata con avvisi
           recognized_fields: 'Campi riconosciuti: %{fields}'
+          record_permission_validator:
+            relationship:
+              deposit: "Non puoi aggiungere record a '%{value}', quindi questa riga non può esservi collegata."
+              edit: "Non puoi modificare '%{value}', quindi questa riga non può esservi collegata."
+              read: "Non puoi visualizzare '%{value}', quindi questa riga non può aggiungerlo a una collezione."
+              suggestion: "Rimuovi il riferimento oppure chiedi a chi può modificare entrambi i record di importare questa riga."
+            delete:
+              message: "'%{value}' corrisponde a un record che non puoi eliminare, quindi questa riga non può eliminarlo."
+              suggestion: Rimuovi questa riga oppure chiedi a chi può eliminare il record di importarla.
+            update:
+              message: "'%{value}' corrisponde a un record che non puoi modificare, quindi questa riga non può aggiornarlo."
+              suggestion: Rimuovi questa riga oppure chiedi a chi può modificare il record di importarla.
           files_referenced_no_zip_notice:
             message: "Il CSV fa riferimento a dei file, ma non è stato caricato alcuno ZIP."
             suggestion: "Carica uno ZIP con i file referenziati oppure assicurati che siano accessibili sul server al momento dell'importazione."

@@ -58,6 +58,7 @@ en:
           needs_repair: Needs Repair
           unapproved: Unapproved
         worktype: Work Type
+      owner_cannot_export: The exporter's owner is no longer allowed to export, so this run did not start.
       prompts:
         export_from: Please select an export source
         export_type: Please select an export type
@@ -77,6 +78,7 @@ en:
       upload_corrected_entries: 'Upload Corrected Entries: %{name}'
       upload_corrected_entries_action: Upload Corrected Entries
     importer:
+      admin_set_not_depositable: You can't deposit works in this admin set.
       bagit:
         bags_to_import: 'Bag or Bags to Import:'
         file_style:
@@ -187,6 +189,7 @@ en:
           institution: Institution
           private: Private
           public: Public
+      owner_cannot_import: The importer's owner is no longer allowed to import, so this run did not start.
       upload_corrected_entries:
         click_here: click here
         csv_only: Only CSV files are allowed.
@@ -430,6 +433,18 @@ en:
           passed: Validation Passed
           passed_warnings: Validation Passed with Warnings
           recognized_fields: 'Recognized fields: %{fields}'
+          record_permission_validator:
+            relationship:
+              deposit: "You can't add records to '%{value}', so this row can't be related to it."
+              edit: "You can't edit '%{value}', so this row can't be related to it."
+              read: "You can't view '%{value}', so this row can't add it to a collection."
+              suggestion: Remove the reference, or ask someone who can change both records to import this row.
+            delete:
+              message: "'%{value}' matches a record you can't delete, so this row can't delete it."
+              suggestion: Remove this row, or ask someone who can delete the record to import it.
+            update:
+              message: "'%{value}' matches a record you can't edit, so this row can't update it."
+              suggestion: Remove this row, or ask someone who can edit the record to import it.
           default_work_type_notice:
             message_column_missing: "No model column found — all rows will be imported as '%{default_work_type}'."
             message_column_empty: "No model provided — all rows will be imported as '%{default_work_type}'."

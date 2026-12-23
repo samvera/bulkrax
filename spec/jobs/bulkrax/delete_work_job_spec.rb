@@ -17,8 +17,9 @@ module Bulkrax
     describe 'successful job object removed' do
       before do
         work = instance_double("Work")
-        allow(work).to receive(:delete).and_return true
+        allow(work).to receive(:destroy).and_return true
         allow(factory).to receive(:find).and_return(work)
+        allow(Ability).to receive(:new).and_return(instance_double(Ability, can?: true))
         allow(entry).to receive(:factory).and_return(factory)
       end
 

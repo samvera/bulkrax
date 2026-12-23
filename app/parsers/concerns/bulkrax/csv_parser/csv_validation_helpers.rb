@@ -289,8 +289,8 @@ module Bulkrax
 
       # Builds the find_record lambda used by row validators and hierarchy extraction.
       def build_find_record
-        work_identifier, work_identifier_search = source_identifier_search_fields
-        ->(id) { find_record_by_source_identifier(id, work_identifier, work_identifier_search) }
+        find_referenced = build_find_referenced_record
+        ->(id) { find_referenced.call(id).present? }
       end
 
       # What FactoryClassFinder reads from an entry before its metadata is
@@ -371,6 +371,17 @@ module Bulkrax
         [work_identifier, Array.wrap(search_field).first&.to_s || "#{work_identifier}_sim"]
       end
 
+      # Rows often name the same parent, so each identifier is looked up once
+      def build_find_referenced_record
+        work_identifier, work_identifier_search = source_identifier_search_fields
+        results = {}
+        lambda do |id|
+          return results[id] if results.key?(id)
+
+          results[id] = find_referenced_record(id, work_identifier, work_identifier_search)
+        end
+      end
+
       # Attempt to locate an existing repository record by its identifier.
       # The identifier may be a repository object ID or a source_identifier property value.
       # Checks the repository directly (by ID, then by Solr property search) — a Bulkrax
@@ -379,22 +390,21 @@ module Bulkrax
       # @param identifier [String]
       # @param work_identifier [String] the source_identifier property name (e.g. "source")
       # @param work_identifier_search [String] the Solr field for source_identifier (e.g. "source_sim")
-      # @return [Boolean] true if a matching repository object is found
-      def find_record_by_source_identifier(identifier, work_identifier, work_identifier_search)
-        return false if identifier.blank?
+      # @return [Object, nil] the matching repository object, or nil when none is found
+      def find_referenced_record(identifier, work_identifier, work_identifier_search)
+        return if identifier.blank?
 
-        return true if Bulkrax.object_factory.find_or_nil(identifier).present?
-
-        [Bulkrax.collection_model_class, *Bulkrax.curation_concerns].any? do |klass|
-          Bulkrax.object_factory.search_by_property(
-            value: identifier,
-            klass: klass,
-            search_field: work_identifier_search,
-            name_field: work_identifier
-          ).present?
-        end
+        Bulkrax.object_factory.find_or_nil(identifier).presence ||
+          [Bulkrax.collection_model_class, *Bulkrax.curation_concerns].lazy.map do |klass|
+            Bulkrax.object_factory.search_by_property(
+              value: identifier,
+              klass: klass,
+              search_field: work_identifier_search,
+              name_field: work_identifier
+            )
+          end.find(&:present?)
       rescue StandardError
-        false
+        nil
       end
 
       def resolve_parent_split_pattern(mappings)
@@ -429,7 +439,8 @@ module Bulkrax
           parent_columns: parent_columns,
           children_columns: children_columns,
           relationship_graph: build_relationship_graph(csv_data, mappings, row_ids),
-          deleted_ids: deleted_identifiers(csv_data, mappings, find_existing_record)
+          deleted_ids: deleted_identifiers(csv_data, mappings, find_existing_record),
+          find_referenced_record: build_find_referenced_record
         }
       end
 
